@@ -189,3 +189,48 @@ def test_portfolio_account_reports_positions_carried_at_cost_and_desk_says_so(cl
     assert account["carried_at_cost"] == 0
     js = c.get("/static/app.js").text
     assert "a.carried_at_cost > 0" in js and "counted at cost" in js
+
+
+def test_committee_room_retells_a_vote_as_a_conversation():
+    """committeeChat under node: chair opens and rules, one message per advisor, pulls match committee.decide."""
+    import json, shutil, subprocess
+    from pathlib import Path
+    node = shutil.which("node")
+    if not node:
+        import pytest
+        pytest.skip("node not installed")
+    root = Path(__file__).resolve().parents[1] / "src" / "optplat" / "static"
+    assert 'id="committee-room"' in (root / "index.html").read_text() and 'id="committee-room-list"' in (root / "index.html").read_text()
+    harness = """
+const stub=()=>new Proxy(function(){},{get:(t,k)=>k==='matches'?false:(k==='style'||k==='classList'||k==='dataset')?stub():stub(),set:()=>true,apply:()=>stub()});
+global.document={getElementById:()=>stub(),createElement:()=>stub(),querySelectorAll:()=>[],addEventListener(){},createTextNode:()=>stub()};
+global.window={matchMedia:()=>({matches:false,addEventListener(){}}),addEventListener(){}};global.location={hash:''};global.history={replaceState(){}};
+global.sessionStorage={getItem:()=>'',setItem(){},removeItem(){}};global.fetch=()=>new Promise(()=>{});global.setInterval=()=>0;global.setTimeout=()=>0;
+require(process.argv[1]);
+const chat=window.optplatCommitteeChat;
+const V=(agent,role,stance,confidence,reasons,extra)=>({agent,role,stance,confidence,reasons,evidence:{},veto:false,hard_veto:false,experimental:false,...(extra||{})});
+const enter={id:2,contract:'SPY   261224P00700000',strategy:'liquid-trend:0.1.0',disposition:'WOULD_ENTER',payload:{net_score:0.551,quantity:1,trust:0.5,
+  reasons:['net conviction 0.55, trust 0.50, using 1 of at most 1'],weights:{technical:1.0,volatility:1.0,sentiment:0.36,flow:0.25,execution:1.0,exposure:1.0,events:1.0,skeptic:1.0},
+  verdicts:[V('technical','analyst','SUPPORT',0.657,['20/50-day trend agrees with the put']),V('volatility','analyst','ABSTAIN',0,['no edge']),
+    V('sentiment','analyst','SUPPORT',0.5,['puts are busy'],{experimental:true}),V('execution','gate','OPPOSE',0.4,['spread is wide']),
+    V('skeptic','skeptic','ABSTAIN',0.15,['quote times are download times','the baseline has no demonstrated edge'])]}};
+const veto={id:1,contract:'SPY   261224P00695000',disposition:'WOULD_REJECT',payload:{net_score:0,quantity:0,reasons:['exposure vetoed: already hold 1 SPY P position(s)'],
+  weights:{exposure:0.4},verdicts:[V('exposure','gate','OPPOSE',1,['already hold 1 SPY P position(s)'],{veto:true}),V('events','gate','OPPOSE',1,['earnings tomorrow'],{hard_veto:true})]}};
+const old={contract:'not an occ symbol',symbol:'XYZ',disposition:'WOULD_REJECT',payload:{verdicts:[V('flow','analyst','SUPPORT',1,[])]}};
+console.log(JSON.stringify({enter:chat(enter),veto:chat(veto),old:chat(old),empty:chat({})}));
+"""
+    r = json.loads(subprocess.run([node, "-e", harness, str(root / "app.js")], capture_output=True, text=True, check=True).stdout)
+    e = r["enter"]
+    assert e[0]["who"] == "chair" and "SPY put 700" in e[0]["text"] and "liquid-trend" in e[0]["text"]
+    assert [m["who"] for m in e[1:-1]] == ["technical", "volatility", "sentiment", "execution", "skeptic"]
+    assert e[-1]["kind"] == "ruling" and e[-1]["decision"] == "enter" and e[-1]["quantity"] == 1
+    # same arithmetic as committee.decide: support +w*c, an analyst's opposition -w*c, a checker's -w*c/2
+    assert abs(e[-1]["tally"] - (0.657 + 0.36 * 0.5 - 0.4 * 0.5)) < 1e-3
+    assert e[2]["pull"] == 0 and e[4]["pull"] == -0.2 and "experimental signal" in e[3]["flags"]
+    assert e[5]["text"] == "quote times are download times" and e[5]["more"] == ["the baseline has no demonstrated edge"]
+    v = r["veto"]
+    assert "counts only as an objection" in v[1]["flags"][0] and v[2]["flags"][0].startswith("hard veto")
+    assert v[-1]["decision"] == "pass" and "exposure vetoed" in v[-1]["text"]
+    o = r["old"]  # unreadable contract shown raw; a vote saved without weights uses the start weight; no reason is said so
+    assert "not an occ symbol" in o[0]["text"] and o[1]["weight"] == 0.25 and o[1]["text"] == "no reason recorded"
+    assert r["empty"][0]["who"] == "chair" and r["empty"][-1]["decision"] == "pass" and len(r["empty"]) == 2
