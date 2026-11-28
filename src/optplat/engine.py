@@ -518,6 +518,7 @@ class TradingEngine:
         votes: dict[Any, cmt.CommitteeDecision] = {}
         try:
             weights, trust = cmt.current(self.store, self.provider.fictional)
+            dbt_mode = cmt.dbt.mode_of(self.store, self.provider.fictional)
         except Exception:  # noqa: BLE001
             return {}
         for p in proposals[: self.JOURNAL_MAX_CANDIDATES]:
@@ -528,7 +529,7 @@ class TradingEngine:
                 view = self.calendar.view(symbol, now.astimezone(NY).date(), p.contract.expiry)
                 ctx = Context(snap, p, now, account, self.manager.policy, tuple(positions), cap,
                               cfg.min_dte_to_hold, cfg.stop_loss_pct, view, self._flow_view(symbol, now))
-                d = cmt.decide(ctx, weights, trust)
+                d = cmt.decide(ctx, weights, trust, dbt_mode)
             except Exception:  # noqa: BLE001 - no decision: shadow ignores it, active mode refuses the candidate
                 continue
             votes[p.contract] = d

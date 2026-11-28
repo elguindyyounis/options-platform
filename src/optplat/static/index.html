@@ -229,6 +229,7 @@
   .msg.s .avatar { background:var(--gain-bg); color:var(--gain); border-color:transparent; } .msg.o .avatar { background:var(--loss-bg); color:var(--loss); border-color:transparent; }
   .msg.chair .avatar { background:var(--info-bg); color:var(--fg); border-color:transparent; }
   .msg .bubble { background:var(--raised); border:1px solid var(--line-soft); border-left:3px solid var(--line); border-radius:8px; padding:8px 12px; font-size:13.5px; display:grid; gap:5px; justify-items:start; min-width:0; }
+  .msg.c .bubble { border-left-color:var(--warn); } .msg.c .avatar { background:var(--warn-bg); color:var(--warn); border-color:transparent; }
   .msg.s .bubble { border-left-color:var(--gain); } .msg.o .bubble { border-left-color:var(--loss); } .msg.chair .bubble { background:var(--info-bg); border-color:transparent; }
   .msg .who { display:flex; flex-wrap:wrap; gap:8px; align-items:center; } .msg .meta { color:var(--mut); font-size:12px; }
   .msg ul { margin:0 0 0 16px; padding:0; color:var(--mut); font-size:12.5px; }
@@ -876,6 +877,7 @@
         <div class="panel">
           <h2>Committee room</h2>
           <p class="q">How did the advisors talk each candidate through? Each one reads the same snapshot and speaks once; they do not hear each other. The chair then weighs them by learned weight and rules.</p>
+          <p class="verdict" id="committee-debate" style="margin-top:10px"></p>
           <div class="chips room-list" id="committee-room-list"></div>
           <div class="chat" id="committee-room"></div>
         </div>

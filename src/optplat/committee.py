@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
+from . import debate as dbt
 from .agents import ABSTAIN, ANALYST, ANALYSTS, CHECKERS, OPPOSE, SUPPORT, Context, Verdict, run_agent
 from .journal import MIN_SAMPLE, OK, forward_return
 from .store import Store
@@ -25,7 +26,8 @@ WEIGHT_MIN, WEIGHT_MAX = 0.25, 2.0
 SHRINK_K = 30              # outcomes needed before an agent's record counts for half
 LEARN_WINDOW = 500         # newest decisions only: the market changes, so old lessons fade
 LEARN_HORIZON_H = 4        # short enough to adapt within days
-START_WEIGHT = {"sentiment": 0.25, "flow": 0.25}  # experimental signal: earns influence, does not start with it
+DEBATE_WINDOW = 3000       # the debate switch looks further back: changed votes are rarer
+START_WEIGHT = {"sentiment": 0.25, "flow": 0.5}  # experimental signals earn influence; flow starts at 0.5 (owner, 2026-11-28)
 TRUST_START, TRUST_MIN = 0.5, 0.2
 COMMITTEE_AGENT = "committee"
 
@@ -38,19 +40,39 @@ class CommitteeDecision:
     scale: float
     reasons: tuple[str, ...]
     verdicts: tuple[Verdict, ...]
+    debate: Optional[dict[str, Any]] = None
 
     def to_payload(self, weights: dict[str, float], trust: float) -> dict[str, Any]:
-        return {"net_score": round(self.net_score, 3), "quantity": self.quantity, "scale": round(self.scale, 3),
-                "reasons": list(self.reasons), "verdicts": [v.to_dict() for v in self.verdicts],
-                "weights": {k: round(v, 3) for k, v in weights.items()}, "trust": round(trust, 3)}
+        out = {"net_score": round(self.net_score, 3), "quantity": self.quantity, "scale": round(self.scale, 3),
+               "reasons": list(self.reasons), "verdicts": [v.to_dict() for v in self.verdicts],
+               "weights": {k: round(v, 3) for k, v in weights.items()}, "trust": round(trust, 3)}
+        if self.debate is not None:
+            out["debate"] = self.debate
+        return out
 
 
 def start_weight(agent: str) -> float:
     return START_WEIGHT.get(agent, 1.0)
 
 
-def decide(ctx: Context, weights: dict[str, float], trust: float) -> CommitteeDecision:
+def decide(ctx: Context, weights: dict[str, float], trust: float, debate_mode: str = dbt.SHADOW) -> CommitteeDecision:
+    """Opening votes, the rule, then the debate. In shadow the vote before the debate stands; in active the debate's can,
+    and it can only be the same or stricter (fewer contracts or a rejection)."""
     verdicts = tuple(run_agent(f, ctx) for f in ANALYSTS + CHECKERS)
+    before = _rule(ctx, verdicts, weights, trust)
+    deb = dbt.run(verdicts, weights, start_weight)
+    after = _rule(ctx, deb.verdicts, weights, trust) if deb.exchanges else before
+    if after.quantity > before.quantity:  # cannot happen (debate only lowers support); kept as a hard guarantee
+        after = before
+    record = {"mode": debate_mode, "exchanges": list(deb.exchanges), "net_before": round(before.net_score, 3),
+              "net_after": round(after.net_score, 3), "disposition_before": before.disposition,
+              "disposition_after": after.disposition, "quantity_before": before.quantity, "quantity_after": after.quantity,
+              "changed": after.disposition != before.disposition or after.quantity < before.quantity}
+    chosen = after if debate_mode == dbt.ACTIVE else before
+    return CommitteeDecision(chosen.disposition, chosen.quantity, chosen.net_score, chosen.scale, chosen.reasons, verdicts, record)
+
+
+def _rule(ctx: Context, verdicts: tuple[Verdict, ...], weights: dict[str, float], trust: float) -> CommitteeDecision:
     w = lambda v: weights.get(v.agent, start_weight(v.agent))  # noqa: E731
     reasons: list[str] = []
     hard = [v for v in verdicts if v.hard_veto]
@@ -147,6 +169,7 @@ def learn(store: Store, now: datetime, fictional: bool) -> dict[str, dict[str, A
             acc = "no outcomes yet" if f["accuracy"] is None else f"{f['accuracy']:.0%} correct"
             store.record_agent_weight(now, agent, f["weight"], f["n"], f["accuracy"], fictional,
                                       f"{before:.2f} to {f['weight']:.2f}: {acc} over {f['n']} outcomes at {LEARN_HORIZON_H}h")
+    dbt.switch(store, _matured(store, now, fictional, LEARN_HORIZON_H, window=DEBATE_WINDOW), fictional, now)
     return fitted
 
 
@@ -176,7 +199,8 @@ def scorecard(store: Store, now: datetime, fictional: bool) -> dict[str, Any]:
     for name, by_stance in sorted(per.items()):
         agents[name] = {"weight": weights.get(name), "votes": {s: stats(r) for s, r in by_stance.items()},
                         "descriptive_only": min(len(by_stance.get(SUPPORT, [])), len(by_stance.get(OPPOSE, []))) < MIN_SAMPLE}
-    return {"horizon_hours": LEARN_HORIZON_H, "trust": trust, "weights": weights,
+    deb = dbt.review(_matured(store, now, fictional, LEARN_HORIZON_H, window=DEBATE_WINDOW), dbt.mode_of(store, fictional))
+    return {"horizon_hours": LEARN_HORIZON_H, "trust": trust, "weights": weights, "debate": deb,
             "committee": {k: stats(v) for k, v in groups.items()}, "agents": agents,
             "history": store.list_agent_weights(fictional, limit=20), "lessons": lessons(mature),
             "caveat": "Outcomes are the contract's bid versus the candidate's limit price a few hours later, from recorded "

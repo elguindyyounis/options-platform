@@ -216,8 +216,13 @@ const enter={id:2,contract:'SPY   261224P00700000',strategy:'liquid-trend:0.1.0'
     V('skeptic','skeptic','ABSTAIN',0.15,['quote times are download times','the baseline has no demonstrated edge'])]}};
 const veto={id:1,contract:'SPY   261224P00695000',disposition:'WOULD_REJECT',payload:{net_score:0,quantity:0,reasons:['exposure vetoed: already hold 1 SPY P position(s)'],
   weights:{exposure:0.4},verdicts:[V('exposure','gate','OPPOSE',1,['already hold 1 SPY P position(s)'],{veto:true}),V('events','gate','OPPOSE',1,['earnings tomorrow'],{hard_veto:true})]}};
+const deb={...enter,payload:{...enter.payload,debate:{mode:'shadow',changed:true,net_before:0.551,net_after:0.222,disposition_before:'WOULD_ENTER',disposition_after:'WOULD_REJECT',quantity_before:1,quantity_after:0,
+  exchanges:[{challenger:'skeptic',target:'technical',rule:'move_too_big',said:'you need a 6.0% move',answer:'concede',reply:'Fair point.',confidence_before:0.657,confidence_after:0.329},
+             {challenger:'flow',target:'technical',rule:'flow_against',said:'flow leans against',answer:'already_conceded',reply:'I have already given ground.',confidence_before:0.329,confidence_after:0.329}]}}};
+const status=window.optplatDebateStatus;
 const old={contract:'not an occ symbol',symbol:'XYZ',disposition:'WOULD_REJECT',payload:{verdicts:[V('flow','analyst','SUPPORT',1,[])]}};
-console.log(JSON.stringify({enter:chat(enter),veto:chat(veto),old:chat(old),empty:chat({})}));
+console.log(JSON.stringify({enter:chat(enter),veto:chat(veto),old:chat(old),empty:chat({}),deb:chat(deb),
+  s1:status({mode:'shadow',needed:30,changed_scored:4,mean_return_pct:-3.1}),s2:status({mode:'active',changed_at:'2026-12-01T15:00:00Z',needed:30,changed_scored:41,mean_return_pct:-2}),s3:status(null)}));
 """
     r = json.loads(subprocess.run([node, "-e", harness, str(root / "app.js")], capture_output=True, text=True, check=True).stdout)
     e = r["enter"]
@@ -232,5 +237,14 @@ console.log(JSON.stringify({enter:chat(enter),veto:chat(veto),old:chat(old),empt
     assert "counts only as an objection" in v[1]["flags"][0] and v[2]["flags"][0].startswith("hard veto")
     assert v[-1]["decision"] == "pass" and "exposure vetoed" in v[-1]["text"]
     o = r["old"]  # unreadable contract shown raw; a vote saved without weights uses the start weight; no reason is said so
-    assert "not an occ symbol" in o[0]["text"] and o[1]["weight"] == 0.25 and o[1]["text"] == "no reason recorded"
+    assert "not an occ symbol" in o[0]["text"] and o[1]["weight"] == 0.5 and o[1]["text"] == "no reason recorded"
     assert r["empty"][0]["who"] == "chair" and r["empty"][-1]["decision"] == "pass" and len(r["empty"]) == 2
+    assert e[-1]["debate"] is None  # a vote recorded before the debate existed shows no debate
+    g = r["deb"]  # opening votes, then round two: each challenge followed by the answer, then the ruling with before/after
+    kinds = [m.get("kind") for m in g]
+    assert kinds[:1] == ["open"] and kinds[-6:] == ["round", "challenge", "answer", "challenge", "answer", "ruling"]
+    assert g[-5]["who"] == "skeptic" and g[-5]["to"] == "technical" and g[-4]["answer"] == "concede"
+    assert g[-1]["debate"] == {"mode": "shadow", "changed": True, "net_before": 0.551, "net_after": 0.222, "before": "enter 1", "after": "pass"}
+    assert "shadow" in r["s1"] and "4" in r["s1"] and "-3.1%" in r["s1"] and "switches itself on" in r["s1"]
+    assert "active" in r["s2"] and "never start or grow" in r["s2"] and "back to shadow" in r["s2"]
+    assert "unknown" in r["s3"]

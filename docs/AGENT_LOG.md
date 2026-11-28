@@ -3,6 +3,23 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+
+## 2026-11-28: committee room and committee debate (owner request, chat session)
+
+* Owner decisions, 2026-11-28: unusual-options flow starts at weight 0.50 (was 0.25; support stays off until the tracker
+  shows flagged flow pays), and the debate switches itself between shadow and active by a pre-registered rule; the owner
+  does not want to make that call.
+* Agents page: a Committee room retells each vote as a conversation (chair, each advisor once, round two, ruling) and says
+  plainly that advisors read the same snapshot and do not hear each other in round one.
+* `debate.py`: five challenge rules (skeptic: break-even move above a one-SD move; volatility: IV/RV >= 1.3; flow against;
+  an event inside the hold; spread >= 5%). The challenged supporter holds at confidence >= 0.75, otherwise its confidence is
+  halved. A debate only lowers support, so it can stop or shrink a trade, never start or grow one (property test over 400
+  random panels). Both votes are journalled; agents are still scored on their opening vote.
+* Switch (pre-registered before any outcome): shadow -> active after >= 30 changed votes with matured 4h outcomes whose mean is
+  below zero with a day-clustered t <= -2 and both halves below zero; active -> shadow when the newest 30 no longer lose on
+  average. Runs inside `committee.learn`, state key `debate_mode`.
+* 1061 tests pass. Not verified: any real outcome (no changed votes scored yet), the page in a browser.
+
 ## 2026-11-27: next-session plan names unverified IBKR chains as the block (with the owner)
 
 * On IBKR data `pick_contract` refuses every unverified chain by design (owner decision pending on per-contract verification),
