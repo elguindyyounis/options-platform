@@ -1,6 +1,6 @@
 # Monday plan (research, not advice)
 
-As of 2026-11-28 02:40 UTC (Saturday). Run by the daily challenger from a cloud session, not from the owner's Mac. Replaces the 2026-11-22 version.
+As of 2026-11-29 02:20 UTC (Sunday). Run by the daily challenger from a cloud session, not from the owner's Mac. Refreshes the 2026-11-28 version: the TradingView quotes re-fetched this run were identical to yesterday's (markets closed since Friday), and Yahoo was refused again (no HTTP response through the egress proxy), so the option scan was still not possible.
 
 **Option scan: not run.** The platform's only option-chain provider (Yahoo) was refused by this session's egress proxy again (HTTP 403 at the
 proxy, tested this run). No other free option-chain source is wired in, so no strategy output exists and **no candidates are listed, in or out**.

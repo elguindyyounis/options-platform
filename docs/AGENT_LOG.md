@@ -1378,3 +1378,9 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Merged `origin/main` (7 commits) into `agent/integration` first; no conflicts.
 * Data repo `options-platform-data` was not attached (no add_repo tool in this session), so no real results were read and nothing about edges is claimed. Phase 1 gate status: unknown.
 * Verified: `python -m pytest -q` (1069 passed; 5 new X6 tests). Not verified: real data, the Mac. Merge result: see PR.
+
+## 2026-11-29 (daily challenger run): effective positions on the Desk exposure line
+* Alerter unchanged since `4e207c1`. Read `entry_quality.py`: it caps SPY/QQQ/IWM at 3 same-side positions and growth/tech at 4, "heuristic concentration protections, not measured correlations". The platform limits per underlying only (challenge 11).
+* Changed (display only, no limit): `exposure.effective_positions` counts open option trades as independent bets (same basket and direction = one bet; other names one per underlying and side). `/api/exposure` returns it; the Desk exposure line adds a sentence only when a basket is shared. textContent only. The basket lists are copied from the alerter, so they may drift.
+* UX challenge logged: "N open" hid that several trades were one market bet. Weekend scan: `docs/MONDAY_PLAN.md` header refreshed (TradingView prices identical to Saturday's; Yahoo still refused, so no option chains and no candidates).
+* Verified: `python -m pytest -q` (1071 passed; 2 new tests plus a node-harness assertion). Not verified: alerter tests, a browser view, real data, the Mac. The platform is not auto-deployed: the owner updates `~/options-platform` themselves; arrival on the Mac is unconfirmed. Merge result: see PR.
