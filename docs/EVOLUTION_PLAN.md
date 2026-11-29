@@ -40,7 +40,7 @@ with complete marks, and the export running five days in a row.
 | E2 | Buying when IV is low for that name beats buying when it is high | No IV filter |
 | E3 | 45 to 90 days to expiry beats 30 to 120 | Baseline range, by DTE bucket |
 | E4 | Skipping entries within 7 days of earnings avoids a systematic loser | Entries allowed near earnings |
-| E5 | Flagged contracts whose next-day open interest rose beat unconfirmed ones | Unconfirmed flags |
+| E5 | Flagged contracts whose next-day open interest rose beat unconfirmed ones. Mechanised 2026-11-30 in `entry_replay.e5_rows`: flagged = entry-day volume above open interest (open interest > 0); confirmed = open interest on the first later-day point is above the entry open interest; the trade starts at that point's ask (never earlier, so no look-ahead) and follows the baseline 40/30 exit over the later points. Same bar as every row; counts as one more hypothesis tried. | Unconfirmed flags |
 | X1 | Another take-profit/stop pair beats 40/30 (grid 20, 40, 80 by 20, 30, 50) | Current 40/30 |
 | X2 | A time stop (5 or 10 days) beats holding to a level | No time stop |
 | X3 | A trailing stop after +30% beats a fixed take-profit | Fixed take-profit |

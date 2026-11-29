@@ -24,3 +24,4 @@ One line per run. Columns: date, followed candidates, trading days of shadow boo
 | 2026-11-27 | unknown (data repo not attached) | unknown | 0 / 0 | none (scanner now records the regime reading per shadow follow, for R1) |
 | 2026-11-28 | unknown (data repo not attached) | unknown | 0 / 0 | none (shadow points now store the underlying's 21 daily closes, so X6 can be replayed) |
 | 2026-11-29 | unknown (data repo not attached) | unknown | 0 / 0 (X6 criteria written; replay built) | none (X6 exit-agent replay on recorded paths; waits for paths with closes) |
+| 2026-11-30 | unknown (data repo not attached) | unknown | 0 / 0 (E5 criteria written; replay built) | none (E5 open-interest confirmation replay in entry_replay; waits for data) |
