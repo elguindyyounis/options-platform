@@ -467,6 +467,11 @@
   }
 
   // One line: net greeks of the open option lane trades (display only; entry-time spot and IV, so approximate).
+  function effText(e) {
+    if (!e || !e.shared || !e.shared.length) return "";
+    return " Counted as separate trades, but " + e.open_trades + " open trades are about " + e.effective + " independent bets: " +
+      e.shared.map((g) => g.trades + " " + (g.right === "P" ? "put" : "call") + "s on " + g.names.join("/")).join("; ") + " move together (heuristic).";
+  }
   function exposureText(x) {
     if (!x) return { cls: "", text: "" };
     const fict = x.fictional ? " Fictional demo data." : "";
@@ -475,7 +480,7 @@
     const sg = (v) => (v >= 0 ? "+" : "") + v;
     const part = x.unknown ? " Partial: " + x.unknown + " more trade" + (x.unknown === 1 ? "" : "s") + " could not be valued and are left out." : "";
     return { cls: x.unknown ? "warn" : "", text: "Open option lane trades (" + x.valued + "): net delta " + sg(x.net_delta_shares) + " shares, time decay " + sg(x.theta_usd_per_day) +
-      " USD per day, " + sg(x.vega_usd_per_point) + " USD per volatility point. Approximate: entry-time price and volatility, simulated." + part + fict };
+      " USD per day, " + sg(x.vega_usd_per_point) + " USD per volatility point. Approximate: entry-time price and volatility, simulated." + part + effText(x.effective_positions) + fict };
   }
   window.optplatExposureText = exposureText;
   function renderExposure(x) {

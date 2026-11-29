@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from optplat.api import create_app
 from optplat.broker import SimBroker
 from optplat.engine import EngineConfig, Runner, TradingEngine
-from optplat.exposure import bs_greeks, open_exposure
+from optplat.exposure import bs_greeks, effective_positions, open_exposure
 from optplat.marketdata import DemoDataProvider
 from optplat.models import Right
 from optplat.orders import OrderManager
@@ -48,6 +48,22 @@ def test_exposure_sums_open_trades_signs_by_side_and_counts_what_it_cannot_value
     assert "entry" in x["note"] and "Display only" in x["note"]
 
 
+def test_effective_positions_merges_same_basket_and_direction_only():
+    e = effective_positions([("SPY", "C"), ("QQQ", "C"), ("IWM", "P"), ("AAPL", "C"), ("NVDA", "C"), ("XYZ", "C"), ("XYZ", "C")])
+    # SPY+QQQ calls = 1, IWM put = 1, AAPL+NVDA calls = 1, XYZ calls = 1 (same name and side)
+    assert e["open_trades"] == 7 and e["effective"] == 4
+    assert [(g["basket"], g["right"], g["trades"]) for g in e["shared"]] == [("large-cap growth/tech", "C", 2), ("market ETFs", "C", 2)]
+    assert effective_positions([])["effective"] == 0 and effective_positions([("SPY", "C")])["shared"] == []
+
+
+def test_exposure_reports_effective_positions_even_when_a_trade_cannot_be_valued():
+    s = Store(":memory:")
+    s.lane_open("L", "SPY", NOW, 2.0, 1, False, payload("C"))
+    s.lane_open("L", "QQQ", NOW, 2.0, 1, False, payload("C", iv=0.0))
+    x = open_exposure(s, ["L"], False, NOW)
+    assert x["effective_positions"]["open_trades"] == 2 and x["effective_positions"]["effective"] == 1
+
+
 def test_nothing_open_is_empty_not_an_error():
     x = open_exposure(Store(":memory:"), ["L"], True, NOW)
     assert x["valued"] == 0 and x["unknown"] == 0 and x["net_delta_shares"] == 0 and x["fictional"] is True
@@ -71,7 +87,8 @@ global.window={matchMedia:()=>({matches:false,addEventListener(){}}),addEventLis
 global.sessionStorage={getItem:()=>'',setItem(){},removeItem(){}};global.fetch=()=>new Promise(()=>{});global.setInterval=()=>0;global.setTimeout=()=>0;
 require(process.argv[1]);const T=window.optplatExposureText;
 const b={fictional:false,net_delta_shares:12.5,theta_usd_per_day:-30,vega_usd_per_point:8};
-console.log(JSON.stringify([T(null),T({...b,valued:0,unknown:0}),T({...b,valued:0,unknown:2}),T({...b,valued:3,unknown:0}),T({...b,valued:3,unknown:1,fictional:true})]));
+const eff={open_trades:3,effective:1,shared:[{right:"C",trades:3,names:["QQQ","SPY"]}]};
+console.log(JSON.stringify([T({...b,valued:3,unknown:0,effective_positions:eff}),T(null),T({...b,valued:0,unknown:0}),T({...b,valued:0,unknown:2}),T({...b,valued:3,unknown:0}),T({...b,valued:3,unknown:1,fictional:true})]));
 """
 
 
@@ -80,8 +97,10 @@ def test_desk_line_flags_partial_and_unvalued_exposure():
     if not node:
         pytest.skip("node not installed")
     app = Path(__file__).resolve().parents[1] / "src" / "optplat" / "static" / "app.js"
-    none, empty, unvalued, full, part = json.loads(subprocess.run([node, "-e", HARNESS, str(app)], capture_output=True, text=True, check=True).stdout)
+    withEff, none, empty, unvalued, full, part = json.loads(subprocess.run([node, "-e", HARNESS, str(app)], capture_output=True, text=True, check=True).stdout)
     assert none["text"] == "" and empty["text"] == ""
     assert unvalued["cls"] == "warn" and "unknown" in unvalued["text"]
     assert full["cls"] == "" and "net delta +12.5 shares" in full["text"] and "Approximate" in full["text"]
     assert part["cls"] == "warn" and "Partial" in part["text"] and "Fictional demo data" in part["text"]
+    assert "3 open trades are about 1 independent bets" in withEff["text"] and "3 calls on QQQ/SPY" in withEff["text"]
+    assert "independent" not in full["text"]

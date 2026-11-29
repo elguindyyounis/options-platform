@@ -66,14 +66,36 @@ def trade_greeks(t: dict[str, Any], now: datetime) -> Optional[dict[str, Any]]:
             "theta_usd_per_day": round(g["theta_per_day"] * n, 2), "vega_usd_per_point": round(g["vega_per_point"] * n, 2)}
 
 
+# The alerter's directional baskets (entry_quality.py). Heuristic concentration groups, not measured correlations.
+BASKETS = {"market ETFs": frozenset(("SPY", "QQQ", "IWM")),
+           "large-cap growth/tech": frozenset(("AAPL", "MSFT", "NVDA", "AMD", "META", "GOOGL", "AMZN", "TSLA", "PLTR", "NBIS"))}
+
+
+def effective_positions(open_trades: list[tuple[str, str]]) -> dict[str, Any]:
+    """Count open (symbol, right) trades as independent bets: every trade on the same basket and direction is ONE bet, and
+    every other name is one bet per underlying and direction. Display only; this is not a risk limit."""
+    groups: dict[tuple[str, str], list[str]] = {}
+    for sym, right in open_trades:
+        basket = next((b for b, names in BASKETS.items() if sym in names), sym)
+        groups.setdefault((basket, right), []).append(sym)
+    shared = [{"basket": b, "right": r, "trades": len(v), "names": sorted(set(v))}
+              for (b, r), v in sorted(groups.items()) if b in BASKETS and len(v) > 1]
+    return {"open_trades": len(open_trades), "effective": len(groups), "shared": shared,
+            "note": "Same basket and direction counts as one bet (alerter's SPY/QQQ/IWM and growth/tech baskets): a heuristic, not measured correlation."}
+
+
 def open_exposure(store: Store, lanes: list[str], fictional: bool, now: datetime) -> dict[str, Any]:
     """Sum the greeks of every open option trade in ``lanes``. ``unknown`` counts open trades that could not be valued."""
     rows: list[dict[str, Any]] = []
     unknown = 0
+    opened: list[tuple[str, str]] = []
     for lane in lanes:
         for t in store.lane_trades(lane, fictional, 2000):
             if t["closed_at"] is not None or "expiry" not in (t.get("open_payload") or {}):
                 continue  # closed, or a stock-lane trade (no greeks)
+            right = (t.get("open_payload") or {}).get("right")
+            if right in ("C", "P"):
+                opened.append((t["symbol"], right))
             g = trade_greeks(t, now)
             if g is None:
                 unknown += 1
@@ -86,4 +108,5 @@ def open_exposure(store: Store, lanes: list[str], fictional: bool, now: datetime
     return {"fictional": fictional, "as_of": now.isoformat(), "valued": len(rows), "unknown": unknown,
             "complete": unknown == 0, "net_delta_shares": total("delta_shares"), "theta_usd_per_day": total("theta_usd_per_day"),
             "vega_usd_per_point": total("vega_usd_per_point"),
-            "delta_by_symbol": {k: round(v, 1) for k, v in sorted(by_symbol.items())}, "trades": rows, "note": NOTE}
+            "delta_by_symbol": {k: round(v, 1) for k, v in sorted(by_symbol.items())}, "trades": rows, "note": NOTE,
+            "effective_positions": effective_positions(opened)}

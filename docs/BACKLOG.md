@@ -149,6 +149,8 @@ Existing items, in order:
 
 ## Done
 
+* 2026-11-29: display-only "effective positions" (challenge 11): `/api/exposure` counts open option trades as independent bets, merging the alerter's SPY/QQQ/IWM and growth/tech baskets by direction; Desk exposure line says so when baskets are shared. No limit added (a basket cap needs the owner).
+
 * 2026-11-28 (owner request): the $1,000 account lane (`small_account.py`, lane `small-account-1k`): the aggressive
   short-term rule with tier 1 limits (10% of equity per trade, 25% open, contracts of $1.00 or less, settled cash only,
   10% daily brake, never restarted). `GET /api/small-account`; shows on the Trades and Lanes pages with a $1,000 balance. #122.
