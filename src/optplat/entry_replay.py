@@ -1,7 +1,7 @@
 """Entry replay: compare followed candidates that pass an entry rule with those that do not, under the frozen 40/30 exit.
 
 Evolution plan Phase 1 (ground truth) feeding Phase 2. It gives hypotheses E1 (spread 5% vs 10%), E2 (low vs high IV for the
-name), E3 (45-90 vs 30-120 days to expiry), E4 (skip entries within 7 days of earnings), E6 (calls after vs before earnings), S1 (top-ranked vs the rest of the
+name), E3 (45-90 vs 30-120 days to expiry), E4 (skip entries within 7 days of earnings), E6 (calls after vs before earnings), E5 (flagged contracts confirmed by next-day open interest), S1 (top-ranked vs the rest of the
 ranked list) and R1 (regime guard) their outcome table. Measurement only: nothing here places an order or changes a rule.
 
 Fixed before any result exists:
@@ -76,12 +76,21 @@ def s1(f: dict[str, Any]) -> Optional[bool]:  # rank 1 of a strategy's list vs r
     return None if not ranks else min(ranks) == 1
 
 
+E5_FLAG_VOLUME_OVER_OI = 1.0  # E5 flag, fixed before any result: entry-day volume above this multiple of the entry-day open interest (OI > 0)
+
+
+def e5(f: dict[str, Any]) -> Optional[bool]:  # flagged contracts only; treatment = next-day open interest rose (set by ``e5_rows``)
+    return f.get("e5_confirmed")
+
+
 HYPOTHESES: dict[str, tuple[str, Pick]] = {
     "E1": ("spread 5% or less beats spread 5-10%", e1),
     "E2": ("IV percentile 30 or below beats higher", e2),
     "E3": ("45-90 days to expiry beats the rest of 30-120", e3),
     "E4": ("no earnings within 7 days beats earnings within 7 days", e4),
     "E6": ("calls bought 1-3 days after earnings beat calls bought within 7 days before (not split by the 10% run-up/fall: pre-report return not recorded)", e6),
+    "E5": ("flagged contracts (volume above open interest) whose next-day open interest rose beat unconfirmed ones, entered at the ask of the "
+           "first recorded point on a later day (the confirmation is not known earlier, so the return never starts before it)", e5),
     "S1": ("rank 1 of a strategy list beats ranks 2 and lower", s1),
     "R1": ("entries the regime guard would allow beat the ones it would block", r1),
 }
@@ -96,6 +105,31 @@ def outcomes(follows: list[dict[str, Any]], points: list[dict[str, Any]], today:
             continue
         row = replay_path(BASELINE, f, paths.get(_path_key(f["contract"], f["followed_day"]), []), today)
         out.append({**f, **{k: row[k] for k in row if k not in ("contract", "symbol", "followed_day")}})
+    return out
+
+
+def e5_rows(follows: list[dict[str, Any]], points: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """E5 outcomes. Flagged = entry volume above open interest. Confirmed = open interest on the first later-day point exceeds the
+    entry open interest. The trade starts at that point's ask (no look-ahead) and follows the baseline exit over the later points.
+    Follows without volume/OI, or without a later-day point carrying open interest and an ask, are left out (counted unknown)."""
+    paths = _group_points(points)
+    out = []
+    for f in follows:
+        if is_callout(f):
+            continue
+        vol, oi = f.get("volume"), f.get("open_interest")
+        if not isinstance(vol, (int, float)) or not isinstance(oi, (int, float)) or oi <= 0 or vol <= E5_FLAG_VOLUME_OVER_OI * oi:
+            continue
+        path = paths.get(_path_key(f["contract"], f["followed_day"]), [])
+        idx = next((i for i, p in enumerate(path) if p.get("observed_day") and p["observed_day"] > f["followed_day"]
+                    and isinstance(p.get("open_interest"), (int, float)) and p.get("ask") and p["ask"] > 0), None)
+        if idx is None:
+            out.append({**f, "e5_confirmed": None, "resolved": False})
+            continue
+        shifted = {**f, "entry_ask": path[idx]["ask"]}
+        row = replay_path(BASELINE, shifted, path[idx + 1:], today)
+        out.append({**f, **{k: row[k] for k in row if k not in ("contract", "symbol", "followed_day")},
+                    "e5_confirmed": path[idx]["open_interest"] > oi})
     return out
 
 
@@ -151,6 +185,7 @@ def compare_hypothesis(hid: str, rows: list[dict[str, Any]], key: str = "ret_str
 def report(store: Any, fictional: bool, today: date) -> dict[str, Any]:
     rows = outcomes(store.shadow_all_follows(fictional), store.shadow_all_points(fictional), today)
     return {"fictional": fictional, "hypotheses_tried": len(HYPOTHESES), "followed": len(rows),
-            "results": [compare_hypothesis(h, rows) for h in HYPOTHESES],
+            "results": [compare_hypothesis(h, e5_rows(store.shadow_all_follows(fictional), store.shadow_all_points(fictional), today)
+                                           if h == "E5" else rows) for h in HYPOTHESES],
             "note": "Entry rules compared on recorded bid paths under the frozen 40/30 exit, one observation per underlying per day. "
                     "Every hypothesis shown counts towards a stricter bar. Simulated data when fictional is true; nothing here is proof of an edge."}

@@ -90,3 +90,41 @@ def test_e6_groups_calls_after_earnings_against_calls_before():
     assert er.e6({"right": "P", "days_since_earnings": 2}) is None  # calls only
     assert er.e6({"right": "C"}) is None  # unknown is left out, never guessed
     assert "E6" in er.HYPOTHESES
+
+
+def _e5_pair(i, sym, entry_oi, next_oi, next_bid, vol=500):
+    c = f"{sym}{i}"
+    f = {"contract": c, "symbol": sym, "followed_day": day(i), "entry_ask": 1.0, "expiry": "2027-03-19", "volume": vol,
+         "open_interest": entry_oi, "right": "C", "dte": 60}
+    p = {"contract": c, "followed_day": day(i), "ts": datetime(2026, 11, 3, tzinfo=timezone.utc).isoformat(),
+         "observed_day": day(i + 1), "age": 1, "bid": 2.0, "ask": 2.0, "open_interest": next_oi}
+    q = {**p, "observed_day": day(i + 2), "age": 2, "bid": next_bid, "ask": next_bid + 0.1, "open_interest": next_oi}
+    return f, [p, q]
+
+
+def test_e5_starts_at_the_confirmation_point_and_only_flagged_follows_count():
+    fs, ps = [], []
+    for i in range(20):
+        for j in range(3):
+            f, pp = _e5_pair(i, f"T{j}", 100, 150, 2.9)   # flagged, OI rose; entry at the 2.00 ask, later bid 2.9 -> take profit
+            g, qq = _e5_pair(i, f"C{j}", 100, 90, 1.2)    # flagged, OI fell; later bid 1.2 -> stop
+            fs += [f, g]
+            ps += pp + qq
+    n, _ = _e5_pair(0, "N", 100, 150, 2.9, vol=50)        # volume below open interest: not flagged, not in the test
+    fs.append(n)
+    rows = er.e5_rows(fs, ps, TODAY)
+    assert len(rows) == 120 and all(r["resolved"] for r in rows)
+    assert {r["e5_confirmed"] for r in rows} == {True, False}
+    # the return starts from the 2.00 ask at the confirmation point, not the 1.00 entry-day ask
+    t = next(r for r in rows if r["e5_confirmed"])
+    assert abs(t["ret"] - (2.9 / 2.0 - 1)) < 1e-9
+    out = er.compare_hypothesis("E5", rows)
+    assert out["plan_bar_mechanical"] is True and out["mean_diff_pct"] > 0
+
+
+def test_e5_without_a_later_point_is_unknown_not_guessed():
+    f, pp = _e5_pair(0, "A", 100, 150, 2.9)
+    rows = er.e5_rows([f], [], TODAY)
+    assert rows[0]["e5_confirmed"] is None and er.e5(rows[0]) is None
+    f0 = {**f, "open_interest": 0}
+    assert er.e5_rows([f0], pp, TODAY) == []
