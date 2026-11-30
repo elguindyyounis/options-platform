@@ -25,9 +25,25 @@ HOLIDAYS: dict[int, frozenset[date]] = {
             date(2026, 12, 25),  # Christmas
         }
     ),
+    # Source: NYSE "Holidays & Trading Hours", https://www.nyse.com/trade/hours-calendars (read 2026-11-30).
+    2027: frozenset(
+        {
+            date(2027, 1, 1),    # New Year's Day
+            date(2027, 1, 18),   # Martin Luther King Jr. Day
+            date(2027, 2, 15),   # Washington's Birthday
+            date(2027, 3, 26),   # Good Friday
+            date(2027, 5, 31),   # Memorial Day
+            date(2027, 6, 18),   # Juneteenth (observed)
+            date(2027, 7, 5),    # Independence Day (observed)
+            date(2027, 9, 6),    # Labor Day
+            date(2027, 11, 25),  # Thanksgiving
+            date(2027, 12, 24),  # Christmas (observed)
+        }
+    ),
 }
 EARLY_CLOSES: dict[int, frozenset[date]] = {
     2026: frozenset({date(2026, 11, 27), date(2026, 12, 24)}),
+    2027: frozenset({date(2027, 11, 26)}),  # NYSE lists no other 2027 early close
 }
 
 OPEN = time(9, 30)
