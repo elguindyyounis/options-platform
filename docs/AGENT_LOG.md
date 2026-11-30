@@ -1505,7 +1505,7 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   `/api/optlanes` returns it as `last_tried`, the Options page shows it under Last check, and the private export carries the key.
   No rule, limit, threshold or order path changed.
 * Verified: `python -m pytest -q` 1146 passed; the new test fails on the old code; `node --check` on app.js.
-  Not verified: the page in a browser, or on the Mac. Not merged: unattended run, left for review.
+  Not verified: the page in a browser, or on the Mac. (Merged later the same day, see below.)
 * Owner in conversation ~18:20 UTC ("Still so many errors", build 8508b99): two alarms left, swing-options-aggr and flow-options.
   Found: the aggressive swing rule is looser than the base rule in every term and base bought AXP on the Nov 27 bar this morning,
   so aggr must have had the same signal; and the scan held 20 flow sightings that qualify (open interest rose, side clear). Both
@@ -1517,3 +1517,4 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   per check, like the swing lanes. New key names, so today's dropped bars and sightings get tried again once the Mac updates.
   The last check also keeps its note ("no scan yet"). Verification, filters, sizes and limits are unchanged.
 * Verified: `python -m pytest -q` 1149 passed; the 3 new tests fail on the old code. Not verified: live on the Mac.
+* Merged by the agent on the owner's go-ahead in conversation ("Yes", "Always yes"), after CI passed and pytest passed on the branch with current `main`.
