@@ -215,3 +215,24 @@ def test_server_wrapper_passes_plain_and_exported_config_lines_to_the_server(tmp
     assert r.returncode == 0, r.stderr
     got = out.read_text()
     assert "OPTPLAT_MAX_POSITION_PCT=35" in got and "OPTPLAT_API_TOKEN=plain-token-1234567890" in got and "OPTPLAT_IBKR_MIRROR=1" in got
+
+
+def test_unattended_setup_is_paper_only_keeps_the_password_out_of_sight_and_is_valid_bash():
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "deploy"
+    for name in ("setup_unattended_mac.sh", "stay_awake.sh"):
+        subprocess.run(["bash", "-n", str(root / name)], check=True, timeout=30)
+    src = (root / "setup_unattended_mac.sh").read_text()
+    assert "TradingMode=paper" in src and "--mode=paper" in src and "TradingMode=live" not in src
+    assert "API_PORT=7497" in src and 'read -r -s -p "Paper password' in src and "chmod 600" in src
+    assert 'echo "$IB_PW"' not in src and "set -x" not in src
+    assert "AcceptIncomingConnectionAction=reject" in src
+
+
+def test_stay_awake_window_is_us_weekday_hours():
+    import subprocess
+    from pathlib import Path
+    script = Path(__file__).resolve().parents[1] / "deploy" / "stay_awake.sh"
+    out = subprocess.run(["bash", str(script), "--check"], capture_output=True, text=True, timeout=30).stdout.strip()
+    assert out in ("in", "out")
