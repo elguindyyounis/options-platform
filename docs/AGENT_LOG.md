@@ -3,6 +3,19 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-11-30: FL1, a pre-registered test for the unusual-flow option lane (with the owner)
+
+* Owner asked for flagged flow to be tested as its own trade source. That lane already exists (`flow-options`) but had
+  made 0 trades: the scanner's first real unusual sightings are from Nov 27 (40 contracts) and the lane needs the next
+  day's open interest, so its first possible entries are the Nov 30 open. It was never registered for a test.
+* FL1 (`lane_hypotheses.py`, `docs/EVOLUTION_PLAN.md`): positive expectancy per trade after recorded fees and a further 2
+  points of premium; trades from 2026-11-30; fixed sample 40 observations, >= 10 names and >= 10 days; the SW1/ST1 bar at
+  95%. FL1 is its own family, so SW1/ST1's Bonferroni correction is unchanged (test pins it). Baseline zero is stricter
+  than random long options.
+* Two existing assertions updated because the behaviour changed on purpose: `report()` now lists FL1 after SW1/ST1, and
+  the flow lane's `hypothesis` on All trades is FL1 instead of none. 6 new tests. 1102 tests pass.
+* Not verified: any flow-lane trade (none yet); the Lanes page in a browser.
+
 
 ## 2026-11-28: committee room and committee debate (owner request, chat session)
 

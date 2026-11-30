@@ -1,4 +1,4 @@
-"""Registered hypotheses SW1 (swing lane) and ST1 (short-term lane), with their pass criteria fixed in code.
+"""Registered hypotheses SW1 (swing lane), ST1 (short-term lane) and FL1 (unusual-flow option lane), criteria fixed in code.
 
 Evolution plan, Phase 2. Registered 2026-11-26 on the owner's instruction ("register the swing and short-term lanes
 as pre-registered experiments with pass criteria", criteria delegated to the agent). Measurement only: nothing here
@@ -19,6 +19,12 @@ Rules fixed before any confirmatory result exists:
 * **The bar** (the plan's, made stricter for the two hypotheses tested together): the mean over the later 30% of
   dates is positive and its two-sided bootstrap interval at 1 - 0.05/2 excludes zero, and the mean over the whole
   fixed sample is still positive after dropping its three best observations.
+* **FL1** (registered 2026-11-30 on the owner's instruction, before the flow lane's first trade): the ``flow-options``
+  lane's simulated option trades have positive expectancy per trade after their recorded IBKR fees and a further 2
+  points of premium for slippage. Baseline zero, which is a harder bar than random long options (they lose to time decay
+  and the spread on average), so FL1 also answers "better than buying options at random". FL1 is its own family, apart
+  from SW1/ST1, so adding it does not change their correction: its interval is at 95%. A changed flow-lane rule needs a
+  new lane id and a new registration; trades under a changed rule do not count for FL1.
 * "PASSED_CRITERIA" means the bar was met on this sample. It is not proof of an edge; promotion stays the owner's.
 """
 from __future__ import annotations
@@ -51,6 +57,8 @@ class LaneHypothesis:
     min_days: int
     stress_pct: float            # extra cost per trade, percent of entry
     vs_spy: bool
+    family_size: int = FAMILY_SIZE  # hypotheses tested together with this one (Bonferroni)
+    net_of_fees: bool = False       # subtract the fees recorded on the trade (option lanes record them)
 
 
 SW1 = LaneHypothesis(
@@ -61,7 +69,13 @@ ST1 = LaneHypothesis(
     "ST1", "shortterm-ema9-vwap",
     "The short-term EMA9/VWAP lane has positive expectancy per trade after costs.",
     date(2026, 11, 27), sample=100, min_symbols=4, min_days=20, stress_pct=0.10, vs_spy=False)
-REGISTERED = (SW1, ST1)
+REGISTERED = (SW1, ST1)           # one family: FAMILY_SIZE covers exactly these two
+FL1 = LaneHypothesis(
+    "FL1", "flow-options",
+    "The unusual-flow option lane has positive expectancy per trade after fees and costs.",
+    date(2026, 11, 30), sample=40, min_symbols=10, min_days=10, stress_pct=2.0, vs_spy=False,
+    family_size=1, net_of_fees=True)
+ALL_REGISTERED = REGISTERED + (FL1,)
 
 
 def _ny_day(stamp: str) -> date:
@@ -92,7 +106,7 @@ def observations(h: LaneHypothesis, trades: Sequence[dict[str, Any]],
         day = _ny_day(t["opened_at"])
         if day < h.first_day or not entry > 0 or not exit_ > 0:
             continue
-        ret = (exit_ / entry - 1) * 100 - h.stress_pct
+        ret = (_net_return(t, entry, exit_) if h.net_of_fees else (exit_ / entry - 1) * 100) - h.stress_pct
         if h.vs_spy:
             a = _close_on_or_before(spy_close or {}, day)
             b = _close_on_or_before(spy_close or {}, _ny_day(t["closed_at"]))
@@ -105,6 +119,16 @@ def observations(h: LaneHypothesis, trades: Sequence[dict[str, Any]],
     obs = [{"symbol": s, "day": d.isoformat(), "ret_pct": sum(v) / len(v)} for (s, d), v in groups.items()]
     obs.sort(key=lambda o: (o["day"], o["symbol"]))
     return obs, used, unmatched
+
+
+def _net_return(t: dict[str, Any], entry: float, exit_: float) -> float:
+    """Percent return on the premium paid, including the fees recorded on the trade. A trade without fee fields (stored
+    before fees.py) counts its fees as zero; the cost stress still applies on top."""
+    qty = int(t.get("quantity") or 1)
+    fees_in = float((t.get("open_payload") or {}).get("fees_open") or 0.0)
+    fees_out = float((t.get("close_payload") or {}).get("fees_close") or 0.0)
+    cost = entry * qty * 100 + fees_in
+    return ((exit_ * qty * 100 - fees_out) / cost - 1) * 100
 
 
 def _bootstrap_ci(values: list[float], alpha: float) -> tuple[float, float]:
@@ -135,7 +159,7 @@ def evaluate(h: LaneHypothesis, trades: Sequence[dict[str, Any]],
     k = max(1, round(len(days) * LATER_FRACTION))
     later_set = set(days[-k:])
     later = [o["ret_pct"] for o in fixed if o["day"] in later_set]
-    alpha = 0.05 / FAMILY_SIZE
+    alpha = 0.05 / h.family_size
     lo, hi = _bootstrap_ci(later, alpha) if len(later) >= 4 else (float("nan"), float("nan"))
     rets = sorted(o["ret_pct"] for o in fixed)
     mean_later = sum(later) / len(later)
@@ -157,11 +181,11 @@ def report(store: Any, provider: Any = None) -> list[dict[str, Any]]:
             spy = {b.day: b.close for b in provider.daily_bars(["SPY"], months=12)["SPY"]}
         except Exception:  # noqa: BLE001 - no SPY closes means SW1 reports NO_VERDICT_DATA, never a guess
             spy = {}
-    return [evaluate(h, store.lane_trades(h.lane, False, limit=2000), spy) for h in REGISTERED]
+    return [evaluate(h, store.lane_trades(h.lane, False, limit=2000), spy) for h in ALL_REGISTERED]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    ap = argparse.ArgumentParser(description="Evaluate registered lane hypotheses SW1 and ST1 (read-only).")
+    ap = argparse.ArgumentParser(description="Evaluate registered lane hypotheses SW1, ST1 and FL1 (read-only).")
     ap.add_argument("--db", default="optplat.db")
     args = ap.parse_args(argv)
     from .marketdata import YahooDataProvider

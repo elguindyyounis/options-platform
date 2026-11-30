@@ -116,7 +116,7 @@ def test_each_lane_says_whether_it_has_a_pre_registered_hypothesis(parts):
     by = {x["source"]: x for x in out["sources"]}
     assert by[sw_mod.LANE]["hypothesis"]["id"] == "SW1" and by[st_mod.LANE]["hypothesis"]["id"] == "ST1"
     assert by[sw_mod.LANE]["hypothesis"]["first_day"] == "2026-11-27"
-    assert by["swing-options-base"]["hypothesis"] is None and by["flow-options"]["hypothesis"] is None
+    assert by["swing-options-base"]["hypothesis"] is None and by["flow-options"]["hypothesis"]["id"] == "FL1"  # FL1 registered 2026-11-30
 
 
 def test_every_lane_says_what_capital_it_works_with(parts):
