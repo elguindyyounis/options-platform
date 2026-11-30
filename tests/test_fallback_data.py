@@ -209,3 +209,45 @@ def test_earnings_dates_come_from_yahoo_on_ibkr_data_unless_the_fallback_is_off(
     assert earnings_source_for("ibkr", "none") is None
     assert earnings_source_for("yahoo") is yahoo_earnings_dates
     assert earnings_source_for("demo") is None
+
+
+# ---- the data feed record (owner, 2026-11-30)
+def test_feed_record_says_ibkr_or_yahoo_per_kind_and_symbol_with_the_reason():
+    p, _ = _wrap(FakeIBKR(_snap("ibkr-platform-research-only"), bars={"AAA": ["b1", "b2"]}))
+    p.snapshot("AAA")
+    p.daily_bars(["AAA", "^VIX"])
+    rows = {(r["kind"], r["symbol"]): r for r in p.feed_record()}
+    assert rows[("chain", "AAA")]["source"] == "ibkr" and rows[("chain", "AAA")]["why"] is None
+    assert rows[("daily_bars", "AAA")] | {"at": None} == {"kind": "daily_bars", "symbol": "AAA", "source": "ibkr",
+                                                           "items": 2, "why": None, "at": None}
+    assert rows[("daily_bars", "^VIX")]["source"] == "yahoo" and rows[("daily_bars", "^VIX")]["why"]
+
+
+def test_feed_record_keeps_the_ibkr_failure_reason_for_a_fallback_chain():
+    p, _ = _wrap(FakeIBKR(fail=True))
+    p.snapshot("AAA")
+    p.intraday_bars("AAA")
+    rows = {(r["kind"], r["symbol"]): r for r in p.feed_record()}
+    assert rows[("chain", "AAA")]["source"] == "yahoo" and "service down" in rows[("chain", "AAA")]["why"]
+    assert rows[("intraday_bars", "AAA")]["source"] == "yahoo"
+
+
+def test_data_feed_endpoint_and_panel():
+    from fastapi.testclient import TestClient
+    from optplat.api import create_app
+    from optplat.broker import SimBroker
+    from optplat.engine import EngineConfig, TradingEngine
+    from optplat.orders import OrderManager
+    from optplat.store import Store
+    from optplat.strategy import LiquidTrendStrategy
+    p, _ = _wrap(FakeIBKR(fail=True))
+    p.snapshot("AAA")
+    manager = OrderManager(SimBroker(), Store(":memory:"))
+    engine = TradingEngine(manager, p, LiquidTrendStrategy(), default_config=EngineConfig())
+    token = "t" * 32
+    with TestClient(create_app(manager, token, engine)) as c:
+        assert c.get("/api/data-feed").status_code in (401, 403)
+        body = c.get("/api/data-feed", headers={"X-API-Token": token}).json()
+        assert body["by_source"] == {"yahoo": 1} and body["rows"][0]["symbol"] == "AAA" and body["connection"]
+        html, js = c.get("/").text, c.get("/static/app.js").text
+    assert 'id="feed-panel"' in html and "/api/data-feed" in js and "renderFeed" in js

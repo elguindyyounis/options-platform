@@ -1,7 +1,8 @@
-"""Read-only consumer of the shared, authenticated localhost IBKR data service.
+"""Read-only IBKR market data for the platform.
 
-The service is maintained in options-alerter/ibkr_marketdata.py. No ib_async
-dependency, TWS socket, credentials or order methods exist in this consumer.
+Since 2026-11-30 the transport is the platform's own connection (``ibkr_feed.OwnIBKRFeed``, client 72). The HTTP
+``request`` below is the old client of the Options Alerter's shared service, kept only for tests and history; the
+platform no longer depends on that app. No order methods exist in this consumer.
 """
 from __future__ import annotations
 

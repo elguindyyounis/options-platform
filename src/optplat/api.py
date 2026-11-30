@@ -152,6 +152,19 @@ def create_app(
             raise HTTPException(status_code=403, detail="Automatic connection is not available for this request")
         return {"token": api_token}
 
+    if engine is not None:
+        @app.get("/api/data-feed", dependencies=[Depends(auth)])
+        def data_feed() -> dict[str, Any]:
+            """Where the market data came from: the IBKR connection's state, then per kind and symbol IBKR or Yahoo."""
+            prov = engine.provider
+            health = prov.health() if hasattr(prov, "health") else {}
+            rows = prov.feed_record() if hasattr(prov, "feed_record") else []
+            by_source: dict[str, int] = {}
+            for r in rows:
+                by_source[r["source"]] = by_source.get(r["source"], 0) + 1
+            return {"provider": getattr(prov, "name", type(prov).__name__), "fictional": bool(getattr(prov, "fictional", False)),
+                    "connection": health, "by_source": by_source, "rows": rows[:300]}
+
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         try:

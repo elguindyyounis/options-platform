@@ -1,0 +1,333 @@
+"""The platform's OWN IBKR market-data connection (owner decision 2026-11-30: never depend on the Options Alerter).
+
+A read-only ``ib_async`` session to the local paper TWS (client id 72 by default), run on its own event-loop thread.
+It answers the five requests ``IBKRDataProvider`` makes (health, snapshot, history, quotes, execution-quote) in the
+same shapes the Alerter's service used, so every caller, budget and fallback in the platform works unchanged:
+
+    IBKRDataProvider(transport=OwnIBKRFeed())
+
+Read-only: no order method exists here, and the session is refused unless every managed account is a DU paper
+account, the host is localhost and the port a paper port. Quotes are labelled ``LIVE_UNVERIFIED``; only
+``execution-quote`` can verify one, by matching the live bid/ask with IBKR's own timestamped BID_ASK record (historical
+ticks) within ``VERIFY_MAX_AGE_S``. Historical requests are paced inside IBKR's limit (60 per 10 minutes).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import os
+import threading
+import time
+from collections import deque
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable, Optional
+
+from .broker.ibkr import ALERTER_CLIENT_IDS, ALLOWED_PAPER_PORTS, LoopThread, is_paper_account
+
+DEFAULT_FEED_CLIENT_ID = 72
+FEED_CALL_TIMEOUT_S = 40.0
+CONNECT_CALL_TIMEOUT_S = 75.0
+HIST_PER_10_MIN = 55          # IBKR allows 60 historical requests per 10 minutes; keep a margin
+HIST_MIN_GAP_S = 0.6
+VERIFY_MAX_AGE_S = 5.0
+PRICE_TOLERANCE = 0.005
+TARGET_DTES = (14, 35, 70, 180)
+STRIKES_PER_EXPIRY = 3
+DAILY_TTL_S, INTRADAY_TTL_S, CHAIN_TTL_S, STRIKES_TTL_S = 900, 60, 3600, 3600
+
+
+class FeedError(RuntimeError):
+    """The feed could not answer. Callers (and the Yahoo fallback) treat this as 'no IBKR data'."""
+
+
+def _num(x: Any) -> Optional[float]:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) and v >= 0 else None
+
+
+def _iso_day(s: str) -> str:
+    return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+
+
+class OwnIBKRFeed:
+    """Callable like the old HTTP transport: ``feed(resource, params, timeout=...) -> dict``."""
+
+    def __init__(self, *, ib: Any = None, api: Any = None, runner: Optional[Callable[..., Any]] = None,
+                 clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                 monotonic: Callable[[], float] = time.monotonic) -> None:
+        self.host = os.environ.get("IBKR_HOST", "127.0.0.1")
+        self.port = int(os.environ.get("IBKR_PAPER_PORT", "7497"))
+        self.client_id = int(os.environ.get("IBKR_DATA_CLIENT_ID", DEFAULT_FEED_CLIENT_ID))
+        if self.host not in ("localhost", "127.0.0.1"):
+            raise ValueError("IBKR host must be local")
+        if self.port not in ALLOWED_PAPER_PORTS:
+            raise ValueError("IBKR paper-only port required (7497/4002)")
+        if self.client_id in ALERTER_CLIENT_IDS or self.client_id == 71:
+            raise ValueError(f"IBKR client id {self.client_id} is taken (Alerter, or the platform's order client 71)")
+        self._ib, self._api, self._run = ib, api, runner
+        self._clock, self._mono = clock, monotonic
+        self._lock = threading.RLock()
+        self._cache: dict[Any, tuple[float, Any]] = {}
+        self._hist: deque[float] = deque()
+        self._last_hist = -1e9
+        self._verified = False
+        self.state = "NOT_CONNECTED"
+        self.last_error: Optional[str] = None
+        self.last_quote_at: Optional[str] = None
+
+    # ---- transport entry point ------------------------------------------------------------------------------------
+    def __call__(self, resource: str, params: Optional[dict] = None, *, timeout: float = FEED_CALL_TIMEOUT_S) -> dict:
+        params = params or {}
+        if resource == "health":
+            return self.health()
+        try:
+            if resource == "snapshot":
+                return self.snapshot(params["symbol"], int(params.get("min_dte", 7)), int(params.get("max_dte", 730)),
+                                     int(params.get("max_expiries", 4)))
+            if resource == "history":
+                return self.history(params["symbol"], params.get("interval", "1 day"))
+            if resource == "quotes":
+                return {"rows": self.quotes([self._key(c) for c in json.loads(params["contracts"])])}
+            if resource == "execution-quote":
+                return self.execution_quote(self._key(json.loads(params["contract"])))
+        except FeedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one error type for callers; the cause is kept for the panel
+            self.last_error = f"{resource}: {type(exc).__name__}"
+            raise FeedError(self.last_error) from exc
+        raise ValueError("Unknown read-only resource")
+
+    # ---- session --------------------------------------------------------------------------------------------------
+    def _session(self) -> Any:
+        with self._lock:
+            if self._ib is None:
+                import ib_async  # optional dependency (pip install -e .[ibkr])
+                self._api = ib_async
+                self._run = self._run or LoopThread()
+                self._ib = self._run(ib_async.IB)
+            ib, run = self._ib, self._run
+            if not run(ib.isConnected):
+                self._verified = False
+                self.state = "CONNECTING"
+                try:
+                    kw = {}
+                    fetch = getattr(self._api, "StartupFetch", None)
+                    if fetch is not None:
+                        kw["fetchFields"] = fetch(0)   # a data client needs no positions, orders or account sync
+                    run(ib.connectAsync, self.host, self.port, clientId=self.client_id, readonly=True, timeout=15,
+                        _timeout=CONNECT_CALL_TIMEOUT_S, **kw)
+                except Exception as exc:
+                    self.state, self.last_error = "DISCONNECTED", f"connect: {type(exc).__name__}"
+                    raise FeedError(self.last_error) from exc
+            if not self._verified:
+                accounts = list(run(ib.managedAccounts) or [])
+                if not accounts or not all(is_paper_account(a) for a in accounts):
+                    run(ib.disconnect)
+                    self.state, self.last_error = "REFUSED", "session is not paper-only"
+                    raise FeedError(self.last_error)
+                run(ib.reqMarketDataType, 1)
+                self._verified = True
+            self.state = "CONNECTED"
+            return ib
+
+    def health(self) -> dict:
+        """State only: never connects, so /api/health stays fast. Data requests open the session."""
+        return {"state": self.state, "connected": self.state == "CONNECTED", "execution_eligible": False,
+                "source": "platform-own", "client_id": self.client_id, "port": self.port,
+                "last_quote_at": self.last_quote_at, "last_error": self.last_error,
+                "historical_sent_10min": len(self._hist)}
+
+    # ---- helpers --------------------------------------------------------------------------------------------------
+    def _cached(self, key: Any, ttl: float, make: Callable[[], Any]) -> Any:
+        now = self._mono()
+        hit = self._cache.get(key)
+        if hit and now - hit[0] <= ttl:
+            return hit[1]
+        value = make()
+        self._cache[key] = (now, value)
+        if len(self._cache) > 4000:
+            for k in sorted(self._cache, key=lambda k: self._cache[k][0])[:1000]:
+                self._cache.pop(k, None)
+        return value
+
+    def _paced(self) -> None:
+        """IBKR's historical limit: refuse rather than queue when the 10-minute window is used."""
+        now = self._mono()
+        while self._hist and now - self._hist[0] > 600:
+            self._hist.popleft()
+        if len(self._hist) >= HIST_PER_10_MIN:
+            raise FeedError("IBKR historical pacing: 10-minute budget used")
+        wait = HIST_MIN_GAP_S - (now - self._last_hist)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_hist = self._mono()
+        self._hist.append(self._last_hist)
+
+    @staticmethod
+    def _key(c: dict) -> tuple[str, str, str, float, int]:
+        return (str(c["symbol"]).upper(), str(c["expiry"]), str(c["right"]).upper()[:1], float(c["strike"]),
+                int(c.get("multiplier", 100)))
+
+    def _stock(self, symbol: str) -> Any:
+        def make() -> Any:
+            ib = self._session()
+            rows = [r for r in (self._run(ib.qualifyContractsAsync, self._api.Stock(symbol, "SMART", "USD")) or []) if r]
+            if len(rows) != 1:
+                raise FeedError(f"{symbol}: no single US stock listing")
+            return rows[0]
+        return self._cached(("stock", symbol), 86400, make)
+
+    def _option(self, key: tuple) -> Any:
+        def make() -> Any:
+            ib = self._session()
+            sym, expiry, right, strike, mult = key
+            want = self._api.Option(sym, expiry.replace("-", ""), strike, right, "SMART", multiplier=str(mult),
+                                    currency="USD", tradingClass=sym)
+            rows = [r for r in (self._run(ib.qualifyContractsAsync, want) or []) if r]
+            if len(rows) != 1:
+                raise FeedError("option contract not listed")
+            return rows[0]
+        return self._cached(("option", key), 86400, make)
+
+    def _row(self, key: tuple, t: Any, now: datetime) -> dict:
+        sym, expiry, right, strike, mult = key
+        bid, ask = _num(getattr(t, "bid", None)), _num(getattr(t, "ask", None))
+        mdt = getattr(t, "marketDataType", None)
+        live = mdt == 1 and bid is not None and ask is not None and ask > 0 and bid <= ask
+        greeks = getattr(t, "modelGreeks", None)
+        iv = _num(getattr(greeks, "impliedVol", None)) if greeks is not None else None
+        if live:
+            self.last_quote_at = now.isoformat()
+        return {"symbol": sym, "expiry": expiry, "right": right, "strike": strike, "multiplier": mult,
+                "bid": bid, "ask": ask, "last": _num(getattr(t, "last", None)),
+                "volume": _num(getattr(t, "volume", None)), "open_interest": None, "iv": iv,
+                "market_data_type": mdt, "status": "LIVE_UNVERIFIED" if live else ("DELAYED" if mdt in (3, 4) else "STALE"),
+                "received_at": now.isoformat() if live else None}
+
+    def _tickers(self, contracts: list) -> list:
+        ib = self._session()
+        out = []
+        for i in range(0, len(contracts), 50):
+            out += list(self._run(ib.reqTickersAsync, *contracts[i:i + 50], _timeout=FEED_CALL_TIMEOUT_S) or [])
+        return out
+
+    # ---- resources ------------------------------------------------------------------------------------------------
+    def history(self, symbol: str, interval: str = "1 day") -> dict:
+        intraday = interval == "5 mins"
+
+        def make() -> dict:
+            ib = self._session()
+            stock = self._stock(symbol)
+            self._paced()
+            bars = self._run(ib.reqHistoricalDataAsync, stock, "", "1 D" if intraday else "1 Y",
+                             "5 mins" if intraday else "1 day", "TRADES", True, formatDate=2,
+                             _timeout=FEED_CALL_TIMEOUT_S) or []
+            rows = []
+            for b in bars:
+                d = b.date
+                if intraday:
+                    ts = (d if isinstance(d, datetime) else datetime.fromisoformat(str(d))).astimezone(timezone.utc)
+                    rows.append({"timestamp": ts.isoformat(), "open": b.open, "high": b.high, "low": b.low,
+                                 "close": b.close, "volume": b.volume})
+                else:
+                    day = d.date() if isinstance(d, datetime) else d if isinstance(d, date) else date.fromisoformat(str(d)[:10])
+                    rows.append({"timestamp": day.isoformat(), "close": b.close, "volume": b.volume})
+            if not rows:
+                raise FeedError(f"{symbol}: IBKR returned no bars")
+            return {"symbol": symbol, "interval": interval, "bars": rows}
+        return self._cached(("hist", symbol, interval), INTRADAY_TTL_S if intraday else DAILY_TTL_S, make)
+
+    def _expiries(self, symbol: str) -> list[str]:
+        def make() -> list[str]:
+            ib = self._session()
+            stock = self._stock(symbol)
+            params = self._run(ib.reqSecDefOptParamsAsync, symbol, "", "STK", stock.conId) or []
+            chains = [p for p in params if p.exchange == "SMART" and p.tradingClass == symbol and str(p.multiplier) == "100"]
+            if len(chains) != 1:
+                raise FeedError(f"{symbol}: no single standard option chain")
+            return sorted(chains[0].expirations)
+        return self._cached(("chain", symbol), CHAIN_TTL_S, make)
+
+    def _listed(self, symbol: str, expiry: str) -> dict[float, dict[str, Any]]:
+        """{strike: {'C': contract, 'P': contract}} for strikes listed in BOTH rights of this expiry."""
+        def make() -> dict:
+            ib = self._session()
+            want = self._api.Option(symbol, expiry, exchange="SMART", multiplier="100", currency="USD", tradingClass=symbol)
+            by: dict[float, dict[str, Any]] = {}
+            for d in self._run(ib.reqContractDetailsAsync, want, _timeout=FEED_CALL_TIMEOUT_S) or []:
+                c = d.contract
+                k = _num(c.strike)
+                if c.secType == "OPT" and str(c.multiplier) == "100" and c.right in ("C", "P") and k:
+                    by.setdefault(k, {})[c.right] = c
+            return {k: v for k, v in by.items() if len(v) == 2}
+        return self._cached(("strikes", symbol, expiry), STRIKES_TTL_S, make)
+
+    def snapshot(self, symbol: str, min_dte: int, max_dte: int, max_expiries: int) -> dict:
+        now = self._clock()
+        bars = self.history(symbol)["bars"]
+        stock = self._stock(symbol)
+        spot_t = (self._tickers([stock]) or [None])[0]
+        spot = _num(getattr(spot_t, "marketPrice", lambda: None)()) if spot_t is not None else None
+        if not spot:
+            spot = _num(getattr(spot_t, "last", None)) or _num(getattr(spot_t, "close", None)) or bars[-1]["close"]
+        today = now.date()
+        window = []
+        for e in self._expiries(symbol):
+            dte = (date.fromisoformat(_iso_day(e)) - today).days
+            if min_dte <= dte <= max_dte:
+                window.append((dte, e))
+        chosen: list[str] = []
+        for target in TARGET_DTES:
+            if window and len(chosen) < max(1, min(4, max_expiries)):
+                dte, e = min(window, key=lambda x: abs(x[0] - target))
+                if e not in chosen:
+                    chosen.append(e)
+        contracts, keys = [], []
+        for e in sorted(chosen):
+            listed = self._listed(symbol, e)
+            for k in sorted(listed, key=lambda s: abs(s - spot))[:STRIKES_PER_EXPIRY]:
+                for right in ("C", "P"):
+                    contracts.append(listed[k][right])
+                    keys.append((symbol, _iso_day(e), right, k, 100))
+        rows = [self._row(key, t, now) for key, t in zip(keys, self._tickers(contracts))]
+        return {"symbol": symbol, "underlying": spot, "bars": [{"close": b["close"]} for b in bars],
+                "rows": rows, "as_of": now.isoformat()}
+
+    def quotes(self, keys: list[tuple]) -> list[dict]:
+        now = self._clock()
+        found = []
+        for key in keys:
+            try:
+                found.append((key, self._option(key)))
+            except FeedError:
+                continue
+        tickers = self._tickers([c for _, c in found])
+        return [self._row(key, t, now) for (key, _), t in zip(found, tickers)]
+
+    def execution_quote(self, key: tuple) -> dict:
+        """Verified only when the live bid/ask equals IBKR's newest timestamped BID_ASK tick within VERIFY_MAX_AGE_S."""
+        ib = self._session()
+        contract = self._option(key)
+        live = (self._tickers([contract]) or [None])[0]
+        now = self._clock()
+        row = self._row(key, live, now) if live is not None else None
+        out = {**(row or {}), "status": "NOT_VERIFIED", "execution_eligible": False, "source_quote_at": None}
+        if not row or row["status"] != "LIVE_UNVERIFIED":
+            return out
+        self._paced()
+        ticks = self._run(ib.reqHistoricalTicksAsync, contract, "", now, 10, "BID_ASK", False,
+                          _timeout=FEED_CALL_TIMEOUT_S) or []
+        if not ticks:
+            return out
+        last = ticks[-1]
+        at = last.time if isinstance(last.time, datetime) else datetime.fromtimestamp(float(last.time), timezone.utc)
+        at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+        age = (now - at).total_seconds()
+        if (-1.0 <= age <= VERIFY_MAX_AGE_S and abs(float(last.priceBid) - row["bid"]) <= PRICE_TOLERANCE
+                and abs(float(last.priceAsk) - row["ask"]) <= PRICE_TOLERANCE):
+            out.update(status="PAPER_VERIFIED", execution_eligible=True, source_quote_at=at.isoformat())
+        return out

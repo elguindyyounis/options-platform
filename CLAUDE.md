@@ -44,6 +44,12 @@ Read `docs/EVOLUTION_PLAN.md` before picking work. The platform improves by foll
 testing pre-registered entry and exit hypotheses on recorded paths, not by adding panels. No paid data. The paper data export
 goes to a private repository only; this repository is public.
 
+## Independence (owner, 2026-11-30)
+
+This platform never depends on the Options Alerter (ChatGPT's app) or any of its services, files or tokens. Its IBKR
+market data comes from its own read-only connection (`ibkr_feed.py`, client id 72) and its paper orders from its own
+connection (`broker/ibkr.py`, client id 71). The Alerter's client ids (91, 94, 95, 96, 98) are refused.
+
 ## Things that need a human decision (do not decide these yourself)
 
 * Anything about a real-money broker connection. (The IBKR **paper** adapter in `broker/ibkr.py` is allowed by the

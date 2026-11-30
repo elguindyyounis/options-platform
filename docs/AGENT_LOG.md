@@ -1465,3 +1465,11 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Real no-trade causes seen, not code fixes here: main account on Nov 27 was RISK_REJECTED "Quote time is not verified" (Yahoo fallback; the data source, owner's area); the swing option lanes report "IBKR BBO exchange time unverified" (who=decision); `shortterm-options-base` has 0 trades ever while the identical frozen baseline made 13 (cause unconfirmed, logged in the Backlog).
 * Verified: `python -m pytest -q` 1111 passed; 4 of the 5 new tests fail on the old code. Not verified: on the Mac; the base-lane cause. PR left for review (unattended run).
 * Merged by Claude in a conversation with the owner (owner: "yeah", 2026-11-30), under hard rule 6's merge rule: CI green, `python -m pytest -q` 1111 passed on the branch merged with current main, diff read (display only; no hard-rule change).
+
+## 2026-11-30 (Claude, owner request): the platform's own IBKR market data; Data feed panel
+
+* Found: all market data had fallen back to Yahoo because the Options Alerter's shared IBKR service (port 8791) refused connections. Owner: "lets not depend on chatgpt ever ... you're a separate platform".
+* `ibkr_feed.OwnIBKRFeed`: the platform's own read-only ib_async session (client 72, paper-only checks, localhost, paper port), answering the five requests `IBKRDataProvider` makes in the same shapes, so callers, budgets and the Yahoo fallback are unchanged. Snapshots sample expiries nearest 14/35/70/180 days and the 3 strikes nearest spot that each expiry lists; `execution-quote` verifies only when the live bid/ask equals IBKR's newest timestamped BID_ASK tick within 5 s. Historical requests paced at 55 per 10 minutes. `__main__` uses it for `OPTPLAT_DATA=ibkr`; CLAUDE.md records the independence rule.
+* Data feed panel (Desk): `GET /api/data-feed` returns the IBKR connection state and, per data kind and symbol, IBKR or Yahoo, items, when, and why it was not IBKR.
+* Verified: pytest 1134 (20 feed tests on a fake IB, 3 feed-record tests), `node --check`. Not verified: live TWS (checked after deploy). Merged on the owner's standing instruction.
+

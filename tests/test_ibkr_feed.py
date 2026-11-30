@@ -1,0 +1,214 @@
+"""The platform's own IBKR data connection, against a fake IB session (synthetic fixtures only)."""
+import asyncio
+import inspect
+from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from optplat import ibkr_feed
+from optplat.ibkr_data import VERIFIED_SOURCE, IBKRDataProvider
+from optplat.ibkr_feed import FeedError, OwnIBKRFeed
+from optplat.models import OptionContract, Right
+
+NOW = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)
+TODAY = NOW.date()
+
+
+def run_inline(fn, *args, _timeout=None, **kwargs):
+    out = fn(*args, **kwargs)
+    return asyncio.run(out) if inspect.isawaitable(out) else out
+
+
+class Api:
+    @staticmethod
+    def Stock(symbol, exchange, currency):
+        return SimpleNamespace(secType="STK", symbol=symbol, conId=1)
+
+    @staticmethod
+    def Option(symbol, expiry, strike=0.0, right="", exchange="", multiplier="100", currency="USD", tradingClass=""):
+        return SimpleNamespace(secType="OPT", symbol=symbol, lastTradeDateOrContractMonth=expiry, strike=strike,
+                               right=right, multiplier=multiplier)
+
+
+def exp(days):
+    return (TODAY + timedelta(days=days)).strftime("%Y%m%d")
+
+
+EXPIRIES = {exp(d): strikes for d, strikes in [(9, [99, 100, 101, 102]), (37, [95, 100, 105]), (72, [90, 100, 110]),
+                                                 (185, [80, 100, 120]), (400, [100])]}
+
+
+class FakeIB:
+    def __init__(self, accounts=("DUH123456",)):
+        self.accounts, self.connected, self.calls = list(accounts), False, []
+        self.bid, self.ask, self.mdt = 1.00, 1.10, 1
+        self.tick = SimpleNamespace(time=NOW - timedelta(seconds=2), priceBid=1.00, priceAsk=1.10)
+
+    def isConnected(self):
+        return self.connected
+
+    async def connectAsync(self, host, port, **kw):
+        self.calls.append(("connect", kw["clientId"], kw["readonly"]))
+        self.connected = True
+
+    def disconnect(self):
+        self.connected = False
+
+    def managedAccounts(self):
+        return self.accounts
+
+    def reqMarketDataType(self, t):
+        self.calls.append(("mdt", t))
+
+    async def qualifyContractsAsync(self, c):
+        if c.secType == "OPT" and c.strike not in EXPIRIES.get(c.lastTradeDateOrContractMonth, []):
+            return [None]
+        return [c]
+
+    async def reqHistoricalDataAsync(self, contract, end, duration, size, what, rth, formatDate=1):
+        self.calls.append(("hist", size))
+        if size == "5 mins":
+            return [SimpleNamespace(date=NOW - timedelta(minutes=5 * i), open=1, high=2, low=0.5, close=1.5, volume=10)
+                    for i in range(3, 0, -1)]
+        return [SimpleNamespace(date=TODAY - timedelta(days=i), close=100.0 + i % 3, volume=1000) for i in range(30, 0, -1)]
+
+    async def reqTickersAsync(self, *contracts):
+        out = []
+        for c in contracts:
+            if c.secType == "STK":
+                out.append(SimpleNamespace(marketPrice=lambda: 100.4, bid=100.3, ask=100.5, marketDataType=1))
+            else:
+                out.append(SimpleNamespace(bid=self.bid, ask=self.ask, last=1.05, volume=50, marketDataType=self.mdt,
+                                           modelGreeks=SimpleNamespace(impliedVol=0.3)))
+        return out
+
+    async def reqSecDefOptParamsAsync(self, symbol, fut, sectype, conid):
+        return [SimpleNamespace(exchange="SMART", tradingClass=symbol, multiplier="100", expirations=set(EXPIRIES))]
+
+    async def reqContractDetailsAsync(self, want):
+        return [SimpleNamespace(contract=SimpleNamespace(secType="OPT", multiplier="100", right=r, strike=float(k)))
+                for k in EXPIRIES.get(want.lastTradeDateOrContractMonth, []) for r in "CP"]
+
+    async def reqHistoricalTicksAsync(self, contract, start, end, n, what, rth):
+        self.calls.append(("ticks", what))
+        return [self.tick]
+
+
+@pytest.fixture(autouse=True)
+def env(monkeypatch):
+    for k in ("IBKR_HOST", "IBKR_PAPER_PORT", "IBKR_DATA_CLIENT_ID"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(ibkr_feed, "HIST_MIN_GAP_S", 0.0)
+
+
+def make(ib=None):
+    return OwnIBKRFeed(ib=ib or FakeIB(), api=Api, runner=run_inline, clock=lambda: NOW)
+
+
+@pytest.mark.parametrize("env_name,value", [("IBKR_DATA_CLIENT_ID", "94"), ("IBKR_DATA_CLIENT_ID", "95"),
+                                            ("IBKR_DATA_CLIENT_ID", "71"), ("IBKR_PAPER_PORT", "7496"),
+                                            ("IBKR_HOST", "10.0.0.2")])
+def test_refuses_alerter_ids_the_order_client_live_ports_and_remote_hosts(monkeypatch, env_name, value):
+    monkeypatch.setenv(env_name, value)
+    with pytest.raises(ValueError):
+        make()
+
+
+def test_connects_read_only_as_its_own_client_and_asks_for_live_data():
+    ib = FakeIB()
+    make(ib).history("SPY")
+    assert ("connect", 72, True) in ib.calls and ("mdt", 1) in ib.calls
+
+
+def test_refuses_a_session_with_a_live_account():
+    ib = FakeIB(accounts=("DUH123456", "U7654321"))
+    feed = make(ib)
+    with pytest.raises(FeedError):
+        feed("history", {"symbol": "SPY"})
+    assert feed.state == "REFUSED" and not ib.connected
+
+
+def test_health_never_connects():
+    ib = FakeIB()
+    h = make(ib).health()
+    assert h["connected"] is False and h["source"] == "platform-own" and ib.calls == []
+
+
+def test_daily_and_intraday_history_shapes_and_cache():
+    ib = FakeIB()
+    feed = make(ib)
+    daily = feed("history", {"symbol": "SPY"})
+    feed("history", {"symbol": "SPY"})
+    assert len(daily["bars"]) == 30 and daily["bars"][-1]["timestamp"] == (TODAY - timedelta(days=1)).isoformat()
+    assert sum(1 for c in ib.calls if c == ("hist", "1 day")) == 1
+    five = feed("history", {"symbol": "SPY", "interval": "5 mins"})
+    assert set(five["bars"][0]) == {"timestamp", "open", "high", "low", "close", "volume"}
+
+
+def test_historical_pacing_refuses_past_ibkrs_limit(monkeypatch):
+    monkeypatch.setattr(ibkr_feed, "HIST_PER_10_MIN", 2)
+    feed = make()
+    feed.history("AAA")
+    feed.history("BBB")
+    with pytest.raises(FeedError):
+        feed.history("CCC")
+
+
+def test_snapshot_through_the_unchanged_consumer():
+    provider = IBKRDataProvider(transport=make(), clock=lambda: NOW)
+    snap = provider.snapshot_window("SPY", 7, 730, 4)
+    expiries = sorted({r.contract.expiry for r in snap.rows})
+    assert [(e - TODAY).days for e in expiries] == [9, 37, 72, 185]     # nearest to 14, 35, 70, 180 days
+    by_exp = {e: sorted({r.contract.strike for r in snap.rows if r.contract.expiry == e}) for e in expiries}
+    assert by_exp[expiries[0]] == [99.0, 100.0, 101.0] and by_exp[expiries[1]] == [95.0, 100.0, 105.0]
+    assert len(snap.rows) == 24 and snap.underlying == 100.4 and len(snap.closes) == 30
+
+
+def test_snapshot_respects_the_dte_window():
+    snap = IBKRDataProvider(transport=make(), clock=lambda: NOW).snapshot_window("SPY", 30, 120, 4)
+    assert sorted({(r.contract.expiry - TODAY).days for r in snap.rows}) == [37, 72]
+
+
+def test_delayed_quotes_never_count_as_live():
+    ib = FakeIB()
+    ib.mdt = 3
+    snap = IBKRDataProvider(transport=make(ib), clock=lambda: NOW).snapshot_window("SPY", 7, 730, 4)
+    assert snap.rows == ()
+
+
+C = OptionContract("SPY", TODAY + timedelta(days=37), Right.CALL, 100.0)
+
+
+def test_quotes_skip_unlisted_contracts():
+    rows = make()("quotes", {"contracts": '[{"symbol":"SPY","expiry":"%s","right":"C","strike":100.0},'
+                                         '{"symbol":"SPY","expiry":"%s","right":"C","strike":101.0}]'
+                                         % (C.expiry.isoformat(), C.expiry.isoformat())})["rows"]
+    assert [r["strike"] for r in rows] == [100.0] and rows[0]["status"] == "LIVE_UNVERIFIED"
+
+
+def test_execution_quote_verifies_only_a_matching_fresh_ibkr_tick():
+    ib = FakeIB()
+    q = IBKRDataProvider(transport=make(ib), clock=lambda: NOW).execution_quote(C)
+    assert q is not None and q.timestamp_verified and q.source == VERIFIED_SOURCE and q.as_of == ib.tick.time
+    assert ("ticks", "BID_ASK") in ib.calls
+
+
+@pytest.mark.parametrize("change", [dict(priceBid=0.95), dict(priceAsk=1.20), dict(time=NOW - timedelta(seconds=9))])
+def test_execution_quote_refuses_a_mismatch_or_stale_tick(change):
+    ib = FakeIB()
+    ib.tick = SimpleNamespace(**{**vars(ib.tick), **change})
+    assert IBKRDataProvider(transport=make(ib), clock=lambda: NOW).execution_quote(C) is None
+
+
+def test_execution_quote_refuses_delayed_live_data():
+    ib = FakeIB()
+    ib.mdt = 3
+    assert IBKRDataProvider(transport=make(ib), clock=lambda: NOW).execution_quote(C) is None
+    assert ("ticks", "BID_ASK") not in ib.calls
+
+
+def test_main_uses_the_platforms_own_feed():
+    from optplat import __main__ as entry
+    src = inspect.getsource(entry)
+    assert "IBKRDataProvider(transport=OwnIBKRFeed())" in src and "ibkr-platform-research-only" in src
