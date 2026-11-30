@@ -1506,5 +1506,14 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   No rule, limit, threshold or order path changed.
 * Verified: `python -m pytest -q` 1146 passed; the new test fails on the old code; `node --check` on app.js.
   Not verified: the page in a browser, or on the Mac. Not merged: unattended run, left for review.
-* Seen, not changed: a swing bar is marked decided before the entry is tried, so a transient IBKR verification failure drops that
-  bar's signal until the next bar. Retrying would change lane behaviour: needs a reviewer's call.
+* Owner in conversation ~18:20 UTC ("Still so many errors", build 8508b99): two alarms left, swing-options-aggr and flow-options.
+  Found: the aggressive swing rule is looser than the base rule in every term and base bought AXP on the Nov 27 bar this morning,
+  so aggr must have had the same signal; and the scan held 20 flow sightings that qualify (open interest rose, side clear). Both
+  lanes marked the bar or sighting as done BEFORE trying to enter, so one failed entry (the own feed's chain timeouts, or IBKR
+  not verifying a thin contract's quote within 5 s, both seen live today) dropped it for good; the flow lane also dropped
+  sightings left over by its 3-entries-per-check cap.
+* Change: a swing bar is finished only when it has no signal or a trade opened (`swing_done_key`); a flow sighting only when a
+  trade opened (`flow_done_key`); a failed or capped one waits for the next check. The flow lane now also reads at most 8 chains
+  per check, like the swing lanes. New key names, so today's dropped bars and sightings get tried again once the Mac updates.
+  The last check also keeps its note ("no scan yet"). Verification, filters, sizes and limits are unchanged.
+* Verified: `python -m pytest -q` 1149 passed; the 3 new tests fail on the old code. Not verified: live on the Mac.

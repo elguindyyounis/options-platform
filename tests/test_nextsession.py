@@ -56,7 +56,7 @@ def test_preview_names_the_same_trade_the_lane_then_makes_and_changes_nothing():
     pick = plan["buys"][0]
     assert pick["symbol"] == "AAPL" and pick["right"] == "C" and pick["quantity"] >= 1
     # no side effects: nothing opened, the bar is still unjudged, no order anywhere
-    assert opened(lane, prov, store) == [] and store.get_state(f"optlane_bar:{lane.p.lane}:AAPL", "") == ""
+    assert opened(lane, prov, store) == [] and store.get_state(ol.swing_done_key(lane.p.lane, "AAPL"), "") == ""
     box[0] = datetime.fromisoformat(session["opens_at"]) + timedelta(minutes=30)
     lane.feed._cache.clear()
     lane.step(force=True)

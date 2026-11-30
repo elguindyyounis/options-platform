@@ -106,6 +106,20 @@ FROZEN_BASELINE = Params("frozen-baseline-options", "Frozen baseline (never tune
                          1000, 4, 3, 2, 10, 0.0, 12.0, 100, 10, 0.20, 30, 50, 0, False, True, False, st_mod.LANE_SYMBOLS)
 
 
+def swing_done_key(lane: str, sym: str) -> str:
+    """State key holding the daily bar a swing lane has finished with for ``sym``: no signal, or a trade opened.
+
+    A signal whose entry failed (chain timeout, IBKR could not verify the quote, no contract fit) is NOT finished: the next
+    check tries again while the bar is current. Before 2026-11-30 the bar was marked before the entry was tried
+    (``optlane_bar:``), so one failure at the open dropped the signal for the day and the aggressive swing lane went quiet."""
+    return f"optlane_swing_done:{lane}:{sym}"
+
+
+def flow_done_key(contract: str, prior_day: str) -> str:
+    """State key for a flow sighting the flow lane has finished with (a trade opened). Same reasoning as ``swing_done_key``."""
+    return f"optlane_flow_done:{contract}:{prior_day}"
+
+
 def params_fingerprint(p: Params) -> str:
     return hashlib.sha256(repr(p).encode()).hexdigest()
 
@@ -493,7 +507,7 @@ class OptionLane:
             saved = json.dumps({
                 "at": out["at"], "opened": len(out["opened"]), "closed": len(out["closed"]), "skipped": out.get("skipped", 0),
                 "errors": [str(e)[:220] for e in out["errors"][:8]], "error_count": len(out["errors"]),
-                "skips": [str(x)[:160] for x in out["skips"][:8]], "skip_count": len(out["skips"])})
+                "skips": [str(x)[:160] for x in out["skips"][:8]], "skip_count": len(out["skips"]), "note": out.get("note")})
             self.store.set_state(f"optlane_last_result:{self.p.lane}", saved)
             if out["opened"] or out["closed"] or out["errors"] or out["skips"] or out.get("skipped", 0):
                 self.store.set_state(f"optlane_last_tried:{self.p.lane}", saved)
@@ -572,13 +586,14 @@ class OptionLane:
             r = reads.get(sym)
             if r is None:
                 continue
-            key = f"optlane_bar:{p.lane}:{sym}"
+            key = swing_done_key(p.lane, sym)
             if self.store.get_state(key, "") == r["day"].isoformat():
                 continue
-            self.store.set_state(key, r["day"].isoformat())
             right = swing_signal(r, p)
             if right:
                 signals.append((r["rsi_dip"] if right == "C" else -r["rsi_peak"], sym, right, r))
+            else:
+                self.store.set_state(key, r["day"].isoformat())   # no signal on this bar: nothing to retry
         signals.sort(key=lambda x: (x[0], x[1]))   # the deepest dip, or the highest bounce, first
         entries = reads_done = 0
         for _, sym, right, r in signals:
@@ -598,6 +613,7 @@ class OptionLane:
                                held, {"bar_day": r["day"].isoformat(), "earnings_state": state})
             if made:
                 entries += 1
+                self.store.set_state(swing_done_key(p.lane, sym), r["day"].isoformat())
 
     def _long_exit(self, t: dict[str, Any], mark: Optional[tuple[float, float]], r: Optional[dict[str, Any]], now: datetime, out: dict[str, Any],
                    held: list[dict[str, Any]], trend_rule: bool) -> None:
@@ -652,17 +668,18 @@ class OptionLane:
         if scan.get("session_day") != session_day(now).isoformat() or now - datetime.fromisoformat(scan["as_of"]) > SCAN_MAX_AGE:
             out["note"] = "the latest scan is not from this session"
             return
-        entries = 0
+        entries = reads_done = 0
         for f in scan.get("follow_ups", []):
             sym = f["symbol"]
-            seen = f"optlane_seen:{f['contract']}:{f['prior_day']}"
+            done = flow_done_key(f["contract"], f["prior_day"])
             extreme = f.get("prior_low_oi") or (f.get("prior_ratio") or 99) >= 5
-            if f["oi_verdict"] != "OI_ROSE" or f["lean"] not in ("BULLISH", "BEARISH") or not extreme or self.store.get_state(seen, ""):
+            if f["oi_verdict"] != "OI_ROSE" or f["lean"] not in ("BULLISH", "BEARISH") or not extreme or self.store.get_state(done, ""):
                 continue
-            self.store.set_state(seen, now.isoformat())
-            if entries >= MAX_ENTRIES_PER_STEP or not self._may_open(sym, held, marks):
+            # A sighting left over by the per-check caps, or blocked by the book for now, waits for the next check.
+            if entries >= MAX_ENTRIES_PER_STEP or reads_done >= MAX_CHAIN_READS_PER_STEP or not self._may_open(sym, held, marks):
                 out["skipped"] += 1
                 continue
+            reads_done += 1
             # conviction sizing: a contract that was very thin before the flow, and whose open interest then grew, gets double size
             conviction = 2.0 if f.get("prior_low_oi") else 1.0
             made = self._enter(sym, "C" if f["lean"] == "BULLISH" else "P", now, out,
@@ -672,6 +689,7 @@ class OptionLane:
                                {"earnings_state": self._earnings_state(sym, now.date())}, budget_mult=conviction)
             if made:
                 entries += 1
+                self.store.set_state(done, now.isoformat())
 
 
 # ------------------------------------------------------------ all five together
