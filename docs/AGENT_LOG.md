@@ -1390,3 +1390,8 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Merged `origin/main` (3 commits) into `agent/integration` first; no conflicts.
 * Data repo `options-platform-data` was not attachable (access denied for this session), so no real results were read; Phase 1 gate status unknown; nothing about edges is claimed.
 * Verified: `python -m pytest -q` (1073 passed; 2 new E5 tests). Not verified: real data, the Mac. Measurement only; no live rule changed. Merge result: see PR.
+
+## 2026-11-30 (daily challenger run): skipped ideas listed by name on the Trades page
+* Alerter unchanged since `4e207c1`. Read `agent_paper_policy.py` (see `docs/COMPARISON_ALERTER.md`): it only ever de-risks after an adverse later-holdout and never sizes up to chase a goal.
+* Changed (display only): `/api/not-taken` returns `items` (newest 8: time, symbol, contract, rule) and the Trades "not taken" strip lists them as text (UX-13, half). UX challenge UX-14 logged: a veto's list does not say whether it was right.
+* Verified: `python -m pytest -q` (all pass; 2 new tests incl. a node-harness check). Not verified: alerter tests, a browser view, real data, the Mac. No risk limit, lane or default changed. Not auto-deployed: the owner updates `~/options-platform` themselves; arrival is unconfirmed. Merge result: see PR.

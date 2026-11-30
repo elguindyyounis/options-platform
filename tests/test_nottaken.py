@@ -79,3 +79,31 @@ def test_strip_text_is_a_minimum_and_never_an_all_clear():
     assert "Nothing recorded" in zero["text"] and "may simply have had no candidate" in zero["text"]
     assert some["cls"] == "warn" and "at least 3" in some["text"] and "2 market-regime guard held it back" in some["text"]
     assert "minimums" in some["text"] and "Fictional demo data" in some["text"]
+
+
+def test_items_name_each_skipped_idea_newest_first_and_are_capped():
+    s = Store(":memory:")
+    for h in range(1, 13):
+        put(s, NOW - timedelta(hours=h), "SKIPPED_REGIME" if h % 2 else "SKIPPED_HELD")
+    put(s, NOW - timedelta(minutes=5), "FILLED")  # taken, never listed
+    n = not_taken(s, NOW, fictional=True)
+    assert n["total"] == 12 and len(n["items"]) == 8
+    assert n["items"][0]["ts"] > n["items"][-1]["ts"]
+    assert all(i["symbol"] == "SPY" and i["contract"] == "SPY261218P00600000" and i["reason"] in REASONS.values() for i in n["items"])
+    assert all(i["disposition"] != "FILLED" for i in n["items"])
+
+
+def test_item_lines_use_text_only_and_handle_missing():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    app = Path(__file__).resolve().parents[1] / "src" / "optplat" / "static" / "app.js"
+    js = HARNESS.split("console.log")[0] + (
+        "console.log(JSON.stringify([window.optplatNotTakenLines(null),window.optplatNotTakenLines("
+        "{items:[{ts:'2026-11-27T14:05:00+00:00',symbol:'SPY',contract:'SPY261218P00600000',reason:'already holding that name'},{symbol:'QQQ'}]})]));")
+    none, some = json.loads(subprocess.run([node, "-e", js, str(app)], capture_output=True, text=True, check=True).stdout)
+    assert none == []
+    assert some[0] == "2026-11-27 14:05 UTC  SPY SPY261218P00600000: already holding that name"
+    assert some[1].endswith("QQQ: not taken")
+    src = app.read_text()
+    assert 'ul.appendChild(li)' in src and "li.textContent = t" in src  # no innerHTML with API data

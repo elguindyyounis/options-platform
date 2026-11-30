@@ -375,6 +375,11 @@
     return { cls: "warn", text: "Not taken in the last " + n.hours + " h: at least " + n.total + " (" + bits.join("; ") + "). A quiet lane may be held back, not idle. The journal keeps few lines per name, so these are minimums." + fict };
   }
   window.optplatNotTakenText = notTakenText;
+  // One line per skipped idea: when, which name and contract, and the rule that held it back (UX-13).
+  function notTakenLines(n) {
+    return ((n && n.items) || []).map((i) => String(i.ts || "").replace("T", " ").slice(0, 16) + " UTC  " + (i.symbol || "?") + (i.contract ? " " + i.contract : "") + ": " + (i.reason || i.disposition || "not taken"));
+  }
+  window.optplatNotTakenLines = notTakenLines;
   function renderNotTaken(n) {
     const p = $("trade-nottaken");
     if (!p) return;
@@ -382,6 +387,11 @@
     p.hidden = !v.text;
     p.className = "verdict " + v.cls;
     p.textContent = v.text;
+    const ul = $("trade-nottaken-list");
+    if (!ul) return;
+    ul.textContent = "";
+    notTakenLines(n).forEach((t) => { const li = document.createElement("li"); li.textContent = t; ul.appendChild(li); });
+    ul.hidden = !ul.firstChild;
   }
   // ---- Today's plan and Rules in force (owner, 2026-11-27, from the TWI 2.0 video): what the platform will do and the
   // rules it is held to, on the Desk, before any result. Pure functions of API data, exposed for tests; nothing here acts.
