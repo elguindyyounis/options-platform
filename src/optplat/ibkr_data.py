@@ -92,6 +92,9 @@ INTRADAY_CORE = ("SPY", "QQQ", "IWM", "AAPL", "NVDA", "TSLA")   # shortterm.LANE
 # sent, and the research fallback answers it. 3 of the 30 are left for the paper-order worker's quote checks.
 PLATFORM_BUDGET = 27
 TIER_LIMITS = {"trade": PLATFORM_BUDGET, "lanes": 21, "research": 12}
+# The platform's own IBKR connection (ibkr_feed.OwnIBKRFeed, 2026-11-30) is not shared with the Alerter: its only
+# historical limit is IBKR's own 60 per 10 minutes, which the feed itself paces at 55. A transport may therefore declare
+# its own tier limits (``budget_limits``); they must keep research < lanes < trade.
 _LANE_CALLERS = ("optionlanes", "shortterm", "swing", "nextsession", "regime", "lane_hypotheses")
 _RESEARCH_CALLERS = ("scanner", "lab", "swing_replay")
 
@@ -137,6 +140,10 @@ class IBKRDataProvider(MarketDataProvider):
         self._intraday: dict[str, tuple[int, list[IntradayBar]]] = {}
         self._intraday_fetches: deque[datetime] = deque()
         self._budgeted: deque[datetime] = deque()  # every budgeted request this platform sent, for the tiers above
+        own = getattr(transport, 'budget_limits', None)
+        self.tier_limits = dict(own) if isinstance(own, dict) and set(own) == set(TIER_LIMITS) else dict(TIER_LIMITS)
+        if not self.tier_limits['research'] < self.tier_limits['lanes'] < self.tier_limits['trade']:
+            raise ValueError('tier limits must keep research < lanes < trade')
 
     def _call(self, resource: str, params=None, **kw):
         """Every service request goes through here so the platform can see what it spends (display only)."""
@@ -148,7 +155,7 @@ class IBKRDataProvider(MarketDataProvider):
             with self._usage_lock:
                 while self._budgeted and (now - self._budgeted[0]).total_seconds() > USAGE_WINDOW_S:
                     self._budgeted.popleft()
-                used, limit = len(self._budgeted), TIER_LIMITS[tier]
+                used, limit = len(self._budgeted), self.tier_limits[tier]
                 if used >= limit:
                     self._usage.append((now, f'{kind}_held', caller, f'held: {tier} share used'))
                     raise BudgetHeld(f'platform IBKR budget held for {tier} ({used}/{limit} per 10 min)')
@@ -180,9 +187,9 @@ class IBKRDataProvider(MarketDataProvider):
         return {'window_s': USAGE_WINDOW_S, 'sent': len(rows),
                 'budgeted_sent': sum(1 for u in rows if u[1] in _BUDGETED),
                 'intraday_share': {'per_window': INTRADAY_SHARE, 'core': list(INTRADAY_CORE)},
-                'tiers': {'limits': dict(TIER_LIMITS), 'budget': PLATFORM_BUDGET,
+                'tiers': {'limits': dict(self.tier_limits), 'budget': self.tier_limits['trade'],
                           'by_tier': {t: sum(n for c, kinds in by_caller.items() if tier_of(c) == t
-                                             for k, n in kinds.items() if k in _BUDGETED) for t in TIER_LIMITS}},
+                                             for k, n in kinds.items() if k in _BUDGETED) for t in self.tier_limits}},
                 'by_caller': by_caller, 'refused': refused,
                 'note': 'requests sent by this platform; cache hits at the service cost nothing, so this is an upper bound'}
 
