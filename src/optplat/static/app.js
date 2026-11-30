@@ -35,6 +35,7 @@
     killState: false, lastPoints: [], core: null, connected: false,
     trades: null, filter: "all", kind: "all", source: "all", query: "", sort: { key: "opened_at", dir: -1 }, shown: 100, tkH: "3", openTrade: null, opener: null,
     decFilter: "key", decShown: 8, decisions: [], scan: null, marketTab: "heat", unusualFilter: "all", opt: null, optLane: "shortterm-options-base",
+    roomPick: null,
   };
 
   // ---------------------------------------------------------------- DOM helpers (textContent only)
@@ -2039,9 +2040,124 @@
       { label: "Time", get: (h) => fmtTime(h.ts) }, { label: "Agent", get: (h) => h.agent }, { label: "Change", get: (h) => h.note },
     ], c.history, "No weight has moved yet");
   }
+  // The committee room: one recorded vote told as a conversation (owner, 2026-11-28). It is a retelling, not a
+  // transcript of a debate: the advisors do not hear each other. Each reads the same snapshot and speaks once, then the
+  // chair weighs them by learned weight and rules. Pull is the same arithmetic as committee.decide. Pure; exposed for tests.
+  const ROOM_ROLE = { analyst: "analyst", gate: "checker", skeptic: "skeptic" };
+  const ROOM_START_WEIGHT = { sentiment: 0.25, flow: 0.5 }; // mirrors committee.START_WEIGHT for votes saved without weights
+  function committeeChat(d) {
+    const p = (d && d.payload) || {}, w = p.weights || {}, msgs = [];
+    const parts = occParts(d && d.contract);
+    const name = parts ? contractText(parts) : (d && (d.contract || d.symbol)) || "a candidate";
+    msgs.push({ who: "chair", kind: "open", text: "Next candidate: " + name + (d && d.strategy ? ", proposed by " + d.strategy : "") + ". Each of you: support, oppose or pass, and say why." });
+    let tally = 0;
+    (p.verdicts || []).forEach((v) => {
+      const wt = w[v.agent] !== undefined ? Number(w[v.agent]) : (ROOM_START_WEIGHT[v.agent] || 1);
+      const conf = Number(v.confidence) || 0;
+      const pull = v.stance === "SUPPORT" ? wt * conf : v.stance === "OPPOSE" ? -wt * conf * (v.role === "analyst" ? 1 : 0.5) : 0;
+      tally += pull;
+      const said = v.reasons && v.reasons.length ? v.reasons : ["no reason recorded"];
+      const flags = [];
+      if (v.hard_veto) flags.push("hard veto: data or safety, never softened by learning");
+      else if (v.veto) flags.push(wt >= 0.5 ? "veto" : "veto, but its weight " + wt.toFixed(2) + " is under 0.50, so it counts only as an objection");
+      if (v.experimental) flags.push("experimental signal");
+      msgs.push({ who: v.agent, role: ROOM_ROLE[v.role] || v.role, stance: v.stance || "ABSTAIN", confidence: conf, weight: wt,
+        pull: Math.round(pull * 1000) / 1000, text: said[0], more: said.slice(1), flags });
+    });
+    const deb = p.debate && Array.isArray(p.debate.exchanges) ? p.debate : null;
+    if (deb && deb.exchanges.length) {
+      msgs.push({ who: "chair", kind: "round", text: "Round two. Does anyone see a problem with the case for this trade?" });
+      deb.exchanges.forEach((x) => {
+        msgs.push({ who: x.challenger, kind: "challenge", to: x.target, rule: x.rule, text: x.said });
+        msgs.push({ who: x.target, kind: "answer", answer: x.answer, text: x.reply,
+          confidence_before: Number(x.confidence_before), confidence_after: Number(x.confidence_after) });
+      });
+    }
+    const enter = !!d && d.disposition === "WOULD_ENTER";
+    const reasons = p.reasons && p.reasons.length ? p.reasons : ["no reason recorded"];
+    msgs.push({ who: "chair", kind: "ruling", decision: enter ? "enter" : "pass", text: reasons.join("; "),
+      net: p.net_score === undefined ? null : Number(p.net_score), trust: p.trust === undefined ? null : Number(p.trust),
+      quantity: p.quantity === undefined ? null : Number(p.quantity), tally: Math.round(tally * 1000) / 1000,
+      debate: deb ? { mode: deb.mode, changed: !!deb.changed, net_before: Number(deb.net_before), net_after: Number(deb.net_after),
+        before: (deb.disposition_before === "WOULD_ENTER" ? "enter " + deb.quantity_before : "pass"),
+        after: (deb.disposition_after === "WOULD_ENTER" ? "enter " + deb.quantity_after : "pass") } : null });
+    return msgs;
+  }
+  window.optplatCommitteeChat = committeeChat;
+  const roomPull = (x) => (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x).toFixed(2);
+  function renderRoom(votes, mode) {
+    const list = $("committee-room-list"), box = $("committee-room");
+    list.replaceChildren(); box.replaceChildren();
+    const threads = votes.filter((d) => d.payload && d.payload.verdicts && d.payload.verdicts.length).slice(0, 12);
+    if (!threads.length) { box.appendChild(el("p", "No conversations yet. The committee meets when a cycle finds a candidate, so with entries off or the market closed the room stays empty.", "muted")); return; }
+    if (!threads.some((d) => d.id === S.roomPick)) S.roomPick = threads[0].id;
+    threads.forEach((d) => {
+      const parts = occParts(d.contract);
+      const b = el("button", (parts ? contractText(parts) : d.contract || d.symbol) + " · " + fmtTime(d.ts) + (d.disposition === "WOULD_ENTER" ? " · enter" : " · pass"), "chip");
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(d.id === S.roomPick));
+      b.addEventListener("click", () => { S.roomPick = d.id; renderRoom(votes, mode); });
+      list.appendChild(b);
+    });
+    const d = threads.find((x) => x.id === S.roomPick);
+    committeeChat(d).forEach((m) => {
+      const chair = m.who === "chair";
+      const tone = chair ? "chair" : m.kind === "challenge" ? "c" : m.kind === "answer" ? (m.answer === "concede" ? "c" : "a") : m.stance === "SUPPORT" ? "s" : m.stance === "OPPOSE" ? "o" : "a";
+      const row = el("div", null, "msg " + tone);
+      row.appendChild(el("div", chair ? "CH" : m.who.slice(0, 2).toUpperCase(), "avatar"));
+      const bub = el("div", null, "bubble"), head = el("div", null, "who");
+      head.appendChild(el("b", chair ? "Committee chair" : m.who));
+      if (m.kind === "challenge") {
+        head.appendChild(el("span", "challenges " + m.to, "tag warn"));
+      } else if (m.kind === "answer") {
+        head.appendChild(el("span", m.answer === "hold" ? "holds" : m.answer === "concede" ? "backs down" : "already backed down", "tag " + (m.answer === "hold" ? "gain" : "warn")));
+        if (m.answer === "concede") head.appendChild(el("span", "confidence " + Math.round(m.confidence_before * 100) + "% → " + Math.round(m.confidence_after * 100) + "%", "meta num"));
+      } else if (!chair) {
+        head.appendChild(el("span", m.role, "muted"));
+        head.appendChild(el("span", m.stance === "SUPPORT" ? "supports " + Math.round(m.confidence * 100) + "%" : m.stance === "OPPOSE" ? "opposes " + Math.round(m.confidence * 100) + "%" : "passes", "vote " + (m.stance === "SUPPORT" ? "s" : m.stance === "OPPOSE" ? "o" : "")));
+        head.appendChild(el("span", "weight " + m.weight.toFixed(2) + " · moves the vote " + roomPull(m.pull), "meta num"));
+      } else if (m.kind === "ruling") {
+        head.appendChild(el("span", m.decision === "enter" ? "Enter" : "Pass", "tag " + (m.decision === "enter" ? "gain" : "warn")));
+      }
+      bub.appendChild(head);
+      bub.appendChild(el("div", m.kind === "ruling" ? "Ruling: " + m.text + "." : m.text));
+      if (m.more && m.more.length) { const ul = el("ul"); m.more.forEach((t) => ul.appendChild(el("li", t))); bub.appendChild(ul); }
+      (m.flags || []).forEach((f) => bub.appendChild(el("span", f, "tag warn")));
+      if (m.kind === "ruling") {
+        const bits = [];
+        if (m.net !== null) bits.push("net conviction " + m.net.toFixed(2));
+        if (m.trust !== null) bits.push("trust " + m.trust.toFixed(2));
+        if (m.quantity) bits.push(m.quantity + " contract" + (m.quantity === 1 ? "" : "s"));
+        bits.push(mode === "active" ? "active mode: this ruling could stop or shrink the order" : mode === "shadow" ? "shadow mode: recorded only, no order changed" : "committee is " + mode + " now");
+        bub.appendChild(el("div", bits.join(" · "), "meta"));
+        if (m.debate) {
+          const dt = "Debate (" + m.debate.mode + "): net conviction " + m.debate.net_before.toFixed(2) + " → " + m.debate.net_after.toFixed(2) +
+            (m.debate.changed ? "; it changed the call from " + m.debate.before + " to " + m.debate.after +
+              (m.debate.mode === "active" ? "" : ". Recorded only: the vote before the debate stood") : "; the call did not change") + ".";
+          bub.appendChild(el("div", dt, m.debate.changed ? "meta warn" : "meta"));
+        }
+      }
+      row.appendChild(bub);
+      box.appendChild(row);
+    });
+  }
+  // One line on where the debate stands and how it switches itself (pre-registered in debate.py). Pure; exposed for tests.
+  function debateStatus(r) {
+    if (!r) return "Debate status unknown: the server did not report it.";
+    const base = r.mode === "active" ? "The debate is active" + (r.changed_at ? " since " + fmtTime(r.changed_at) : "") + ": it can stop or shrink a trade, never start or grow one."
+      : "The debate runs in shadow: it is recorded but orders follow the vote before it.";
+    const rule = r.mode === "active" ? " It switches itself back to shadow if the trades it cuts stop losing on average."
+      : " It switches itself on once at least " + r.needed + " of the trades it would have cut have outcomes and they kept losing (pre-registered rule).";
+    const now = " Scored so far: " + r.changed_scored + (r.mean_return_pct === null ? "" : ", average outcome of the cut trades " + (r.mean_return_pct > 0 ? "+" : "") + r.mean_return_pct + "%") + ".";
+    return base + rule + now;
+  }
+  window.optplatDebateStatus = debateStatus;
+  function renderDebateStatus(r) { $("committee-debate").textContent = debateStatus(r); }
   async function loadAgents() {
     const [c, votes] = await Promise.all([api("/api/committee"), api("/api/journal?kind=COMMITTEE&limit=200")]);
     renderCommittee(c, votes);
+    renderRoom(votes, c.mode);
+    renderDebateStatus(c.debate);
   }
 
   // ---------------------------------------------------------------- Research

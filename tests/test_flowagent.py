@@ -51,7 +51,7 @@ def test_the_agent_can_only_make_the_committee_stricter():
     agrees = decide(with_flow(ctx(), [row("C", "BUY")]), w, 0.5)
     assert against.net_score < base.net_score
     assert agrees.net_score == base.net_score and agrees.quantity == base.quantity and agrees.disposition == base.disposition
-    assert start_weight("flow") == 0.25   # earns influence, does not start with it
+    assert start_weight("flow") == 0.5    # owner raised it from 0.25 on 2026-11-28; still below a full 1.0 voice
 
 
 def test_the_engine_builds_the_flow_view_from_the_newest_scan():
