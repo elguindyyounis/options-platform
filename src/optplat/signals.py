@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Optional, Sequence
 
 from .dataquality import check_snapshot
+from .journal import read_moment
 from .marketdata import MarketSnapshot, snapshot_from_dict
 from .models import Right
 from .store import Store
@@ -250,7 +251,8 @@ def study_signal(store: Store, name: str, horizon_h: float = 24, limit: int = 20
     by_symbol: dict[str, list[tuple[datetime, MarketSnapshot]]] = {}
     for r in rows:
         at = datetime.fromisoformat(r["recorded_at"])
-        checked = check_snapshot(snapshot_from_dict(r["payload"]), at)
+        snap = snapshot_from_dict(r["payload"])
+        checked = check_snapshot(snap, read_moment(at, snap.as_of))
         if checked.snapshot is not None:
             by_symbol.setdefault(r["symbol"], []).append((at, checked.snapshot))
     xs: list[float] = []
