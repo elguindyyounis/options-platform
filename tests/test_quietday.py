@@ -158,3 +158,17 @@ def test_a_new_trader_does_not_shorten_the_platform_wide_streak():
     rep = quiet_report(store, Cfg(), False, AFTER_TUE_CLOSE)
     assert rep["platform_quiet_sessions"] == 1  # Monday had an entry, Tuesday had none anywhere
     assert [i["kind"] for i in rep["items"]] == ["NO_TRADES_ANYWHERE"]
+
+
+def test_a_trade_in_the_session_still_open_clears_the_alarm_at_once():
+    # 2026-11-30 live: lanes that traded that morning still read "10+" until the close, because only completed
+    # sessions were looked at for entries.
+    sessions = completed_sessions(TUE_MIDDAY)
+    assert quiet_streak([date(2026, 12, 1)], sessions) == 0
+    store = Store()
+    _open(store, "shortterm-options-base", datetime(2026, 12, 1, 15, 30, tzinfo=timezone.utc))  # Tuesday 10:30, still open
+    base = {r["id"]: r for r in quiet_report(store, Cfg(), False, TUE_MIDDAY)["traders"]}["shortterm-options-base"]
+    assert base["quiet_sessions"] == 0 and not base["alert"] and base["last_entry_day"] == "2026-12-01"
+    # A lane with no trade at all still alerts.
+    flow = {r["id"]: r for r in quiet_report(store, Cfg(), False, TUE_MIDDAY)["traders"]}["flow-options"]
+    assert flow["quiet_sessions"] == 10 and flow["alert"]

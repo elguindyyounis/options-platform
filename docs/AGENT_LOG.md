@@ -1485,3 +1485,9 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * `IBKRDataProvider` takes per-transport request tiers; `OwnIBKRFeed` declares trade 50 / lanes 40 / research 24 per 10 minutes (was 27/21/12, sized for the Alerter's shared 30). The feed still paces IBKR historical requests at 55 per 10 minutes itself. Needed for the owner's larger main-account watchlist without starving the lanes.
 * Owner decision 2026-11-30 (in conversation): mirror more lanes to IBKR paper and trade more on the main account. Not done here, see the agent board: mirroring short-term and challenge lanes conflicts with the risk policy every IBKR order must pass (min 7 DTE, 1% position, 15% spread), which an agent may not loosen.
 * Verified: `python -m pytest -q` 1144 passed (8 new). Not verified: live Yahoo open interest on the Mac (checked after deploy).
+
+## 2026-11-30 (owner conversation: "Errors are still there"): no-trade alarm ignored today's trades
+* Live at 17:28 UTC (build 2c0712e): 7 NO_TRADES items, though six of those lanes had opened trades that morning (`/api/quiet` showed last_entry_day 2026-11-30 next to "10+"). `quiet_streak` only matched entries to completed sessions, and today's session is still open.
+* Fix: an entry on or after a session ends the streak there, so a trade today clears the alarm at once. Lanes with no trade (flow-options; swing-options-aggr, last entry Nov 19) still alert.
+* Seen: `shortterm-options-base` made its first trade today (SPY); Backlog question updated.
+* Verified: `python -m pytest -q` 1145 passed; the new test fails on the old code. Not verified: on the Mac until the owner updates. Merge: see PR.
