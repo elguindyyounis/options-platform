@@ -213,6 +213,9 @@ def main() -> None:
     print(f"Strategy: {strategy.name} (paper research, no demonstrated edge)", flush=True)
     calendar = EventCalendar(earnings_source=earnings_source_for(data, os.environ.get("OPTPLAT_DATA_FALLBACK", "yahoo")))
     engine = TradingEngine(manager, provider, strategy, default_config=default_cfg, calendar=calendar)
+    if hasattr(broker, "exit_pcts"):
+        # Resting exits at IBKR paper use the main account's own take-profit and stop-loss (owner decision 2026-11-30).
+        broker.exit_pcts = lambda: (engine.config().take_profit_pct, engine.config().stop_loss_pct)
     scan_every = os.environ.get("OPTPLAT_SCAN_EVERY_S", "")
     if scan_every:
         try:

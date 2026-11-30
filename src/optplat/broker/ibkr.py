@@ -9,6 +9,9 @@ Sends DAY limit orders to an IBKR **paper** account through TWS or IB Gateway wi
 * an order over ``MAX_CONTRACTS_PER_ORDER`` contracts or ``MAX_ORDER_PREMIUM_USD`` of premium, or with a bad price;
 * a sell for more than the paper account holds after its other working sells.
 
+Resting exits (owner decision 2026-11-30): ``place_resting_exits`` rests a GTC target limit and a GTC stop-limit (never a
+market order) for contracts this platform's own buy holds, as one OCA group; ``cancel_resting_exits`` lifts them.
+
 Idempotency: ``optplat:<key>`` is IBKR's ``orderRef``, and the broker order id is ``ibkr:<key>``, so a restart finds the same
 order by searching working and completed orders. If that search cannot run (disconnected), it raises: "no such order"
 is only ever said when IBKR answered. IBKR does not timestamp option bid/ask, so ``get_quote`` never marks a quote
@@ -59,6 +62,13 @@ CONNECT_CALL_TIMEOUT_S = 75.0   # must exceed ib_async's whole startup sync, or 
 SETTLE_S = 3.0
 _TERMINAL = {"Filled", "Cancelled", "ApiCancelled", "Inactive"}
 ID_PREFIX = "ibkr:"
+# Resting exits (owner decision 2026-11-30, go-ahead 2026-12-01; CLAUDE.md hard rule 1): after a buy fills, a SELL limit
+# at the target and a SELL stop-limit at the stop rest at IBKR as one OCA group, good until cancelled, so an open paper
+# position is protected while this computer is asleep or off. Never a market order; sells only what this platform holds.
+EXIT_TIF = "GTC"
+EXIT_OCA_TYPE = 2          # reduce the other leg on a (partial) fill, with overfill protection
+EXIT_TICK = 0.05           # every US option price step is a multiple of $0.05
+EXIT_SUFFIXES = ("-tp", "-sl")
 
 
 def ibkr_paper_config() -> tuple[str, int, Optional[str]]:
@@ -112,6 +122,13 @@ def _filled(trade: Any) -> int:
     done = getattr(trade.order, "filledQuantity", None)
     done = float(done) if isinstance(done, (int, float)) and 0 <= done < 1e9 else 0.0
     return int(max(live, done))
+
+
+def _exit_tick(price: float, up: bool) -> float:
+    """On the $0.05 grid: up for the target (never sells below it), down for the stop (never triggers above it)."""
+    steps = price / EXIT_TICK
+    n = math.ceil(steps - 1e-9) if up else math.floor(steps + 1e-9)
+    return round(max(1, n) * EXIT_TICK, 2)
 
 
 def _round_limit(price: float, side: Side) -> float:
@@ -284,18 +301,23 @@ class IBKRPaperBroker(BrokerAdapter):
         """Contracts this platform bought minus those it sold or is selling, for one listing (its own orders only)."""
         ib = self._session()
         seen, net = set(), 0
+        groups: dict[str, int] = {}   # a resting-exit OCA pair holds its contracts once, not once per leg
         for t in list(self._run(ib.trades)) + list(self._run(ib.reqCompletedOrdersAsync, True) or []):
             if not self._mine(t) or getattr(t.contract, "conId", None) != con_id or t.order.orderRef in seen:
                 continue
             seen.add(t.order.orderRef)
             filled = _filled(t)
+            group = str(getattr(t.order, "ocaGroup", "") or "")
             if t.order.action == "BUY":
                 net += filled
             elif t.orderStatus.status in _TERMINAL:
                 net -= filled
+            elif group.startswith(REF_PREFIX):
+                net -= filled
+                groups[group] = max(groups.get(group, 0), int(t.order.totalQuantity) - filled)
             else:
                 net -= int(t.order.totalQuantity)   # a working sell holds its whole quantity
-        return net
+        return net - sum(groups.values())
 
     def _settle(self, trade: Any) -> None:
         async def wait() -> None:
@@ -332,6 +354,70 @@ class IBKRPaperBroker(BrokerAdapter):
             trade = self._run(ib.placeOrder, ibc, order)   # an exception here means "unknown": the manager reconciles
             self._settle(trade)
             return self._status(trade)
+
+    def place_resting_exits(self, buy_key: str, contract: OptionContract, qty: int, target: float,
+                            stop_trigger: float, stop_limit: float) -> dict[str, Optional[BrokerOrderStatus]]:
+        """A target SELL limit and a stop SELL stop-limit for ``qty`` contracts this platform bought with ``buy_key``,
+        as one OCA group, good until cancelled. Idempotent by key: a second call returns the legs already placed.
+
+        Refused unless every price is positive with stop limit <= stop trigger < target, the size is within the order
+        ceiling, and the platform's own orders hold the contracts. A leg over the premium ceiling is left out (the stop
+        never is: it is below the entry price, which passed the ceiling)."""
+        qty = int(qty)
+        if not 1 <= qty <= MAX_CONTRACTS_PER_ORDER:
+            raise BrokerRejected(f"IBKR paper orders are limited to 1-{MAX_CONTRACTS_PER_ORDER} contracts")
+        prices = (float(target), float(stop_trigger), float(stop_limit))
+        if not all(math.isfinite(x) and x > 0 for x in prices) or not prices[2] <= prices[1] < prices[0]:
+            raise BrokerRejected("Resting exits need stop limit <= stop trigger < target, all positive")
+        if not buy_key:
+            raise BrokerRejected("An idempotency key is required")
+        tp_price, sl_trigger = _exit_tick(prices[0], True), _exit_tick(prices[1], False)
+        sl_limit = min(_exit_tick(prices[2], False), sl_trigger)
+        mult = contract.multiplier
+        with self._lock:
+            found = {sfx: self._find_trade(buy_key + sfx) for sfx in EXIT_SUFFIXES}
+            if any(found.values()):
+                return {sfx: self._status(t) if t is not None else None for sfx, t in found.items()}
+            ib = self._session()
+            ibc = self._qualified(contract)
+            held = sum(p.quantity for p in self.get_positions() if p.contract == contract)
+            ours = self._our_net(ibc.conId)
+            if qty > min(held, ours):
+                raise BrokerRejected(f"Cannot rest exits for more than this platform holds in the IBKR paper account "
+                                     f"(account holds {held}, this platform's orders net {ours})")
+            common = dict(tif=EXIT_TIF, account=self.account_id, outsideRth=False, transmit=True,
+                          ocaGroup=REF_PREFIX + buy_key + "-exit", ocaType=EXIT_OCA_TYPE)
+            out: dict[str, Optional[BrokerOrderStatus]] = {"-tp": None, "-sl": None}
+            if qty * tp_price * mult <= MAX_ORDER_PREMIUM_USD:
+                order = self._api.LimitOrder("SELL", qty, tp_price, orderRef=REF_PREFIX + buy_key + "-tp", **common)
+                trade = self._run(ib.placeOrder, ibc, order)
+                self._settle(trade)
+                out["-tp"] = self._status(trade)
+            if qty * sl_trigger * mult <= MAX_ORDER_PREMIUM_USD:
+                order = self._api.StopLimitOrder("SELL", qty, sl_limit, sl_trigger, orderRef=REF_PREFIX + buy_key + "-sl",
+                                                 **common)
+                trade = self._run(ib.placeOrder, ibc, order)
+                self._settle(trade)
+                out["-sl"] = self._status(trade)
+            return out
+
+    def cancel_resting_exits(self, contract: OptionContract) -> list[BrokerOrderStatus]:
+        """Cancel this platform's resting exits still working on one contract, before it sells the position itself.
+        Found at IBKR (not remembered here), so exits rested before a restart are lifted too."""
+        out = []
+        with self._lock:
+            ib = self._session()
+            con_id = self._qualified(contract).conId
+            for trade in self._run(ib.openTrades):
+                group = str(getattr(trade.order, "ocaGroup", "") or "")
+                if (not self._mine(trade) or getattr(trade.contract, "conId", None) != con_id
+                        or not (group.startswith(REF_PREFIX) and group.endswith("-exit"))
+                        or trade.orderStatus.status in _TERMINAL):
+                    continue
+                self._run(ib.cancelOrder, trade.order)
+                self._settle_cancel(trade)
+                out.append(self._status(trade))
+        return out
 
     def cancel_order(self, broker_order_id: str) -> BrokerOrderStatus:
         key = broker_order_id[len(ID_PREFIX):] if broker_order_id.startswith(ID_PREFIX) else broker_order_id

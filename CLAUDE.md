@@ -16,6 +16,13 @@ money, risk limits, brokers, or credentials. Agents improve the code around thos
    and the kill switch. Sending to IBKR is off unless the owner switches it on (`OPTPLAT_IBKR_MIRROR=1`). Anything
    that could reach a live account (a live port, a non-`DU` account, a remote host, market orders, a way around these
    checks) is still forbidden; those checks may only be made stricter.
+   *Owner decision, 2026-11-30 (exits while the owner sleeps), go-ahead 2026-12-01 ("go for ... 1 to 4"):* after a
+   mirrored main-account BUY has filled at IBKR paper, the mirror MAY rest that position's exits there: one SELL limit
+   at the main account's take-profit and one SELL **stop-limit** at its stop-loss (limit 20% below the trigger), as one
+   OCA group, **GTC**, through `IBKRPaperBroker.place_resting_exits` only, under every check above except DAY (host,
+   paper port, DU accounts, size and premium ceilings, and never more than this platform's own orders hold). They are
+   cancelled before the platform sells that contract itself. Never a market order, never a BUY, never more contracts
+   than the filled buy. `OPTPLAT_IBKR_RESTING_EXITS=0` switches them off.
 2. **Never loosen a safety control.** Do not raise a risk limit, remove a risk check, lower a
    default's strictness, bypass the kill switch, make `auto_entries` default on, allow entries
    without exits, or turn off `require_verified_quote_time` by default. Tightening is fine.

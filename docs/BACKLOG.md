@@ -151,6 +151,7 @@ Existing items, in order:
 
 ## Done
 
+* **Resting exits at IBKR paper** (owner 2026-11-30, go-ahead 2026-12-01): a mirrored buy's take-profit and stop rest at IBKR as a GTC OCA pair (stop-limit, never market), lifted before the platform sells. Follow-up open: tell the simulator when an IBKR exit filled while the platform was off.
 * **A failed lane entry is retried, not dropped** (errorfix 2026-11-30, owner: "Still so many errors"): swing bars and flow sightings were marked done before the entry was tried, so one chain timeout or unverified quote silenced `swing-options-aggr` and `flow-options`. Now only a signal-free bar or an opened trade finishes one; capped flow sightings wait for the next check.
 * **A quiet check no longer erases the lane check that explains a quiet lane** (errorfix 2026-11-30): swing lanes decide once per daily bar, so the hourly checks after the decision overwrote its skips and errors with an empty "last check" (`swing-options-aggr`, 5 quiet sessions, showed nothing). Each lane now also keeps `last_tried` (the last check that opened, closed, skipped or failed something), shown on the Options page and in `/api/optlanes`. Still open: per-session skip history (see the open question below).
 * **A trade in today's session clears the no-trade alarm at once** (errorfix 2026-11-30, owner in conversation: "Errors are still there"): lanes that traded in the morning still read "10+" because only completed sessions were checked for entries.

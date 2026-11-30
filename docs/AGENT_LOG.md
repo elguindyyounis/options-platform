@@ -1518,3 +1518,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   The last check also keeps its note ("no scan yet"). Verification, filters, sizes and limits are unchanged.
 * Verified: `python -m pytest -q` 1149 passed; the 3 new tests fail on the old code. Not verified: live on the Mac.
 * Merged by the agent on the owner's go-ahead in conversation ("Yes", "Always yes"), after CI passed and pytest passed on the branch with current `main`.
+
+## 2026-12-01 (Claude, owner conversation): resting exits at IBKR paper
+
+* Owner decision 2026-11-30 (exits while the owner sleeps), go-ahead 2026-12-01 ("go for the recommendations ... 1 to 4"). Hard rule 1 in CLAUDE.md now records it.
+* Change: when a mirrored main-account buy fills at IBKR paper (at once, or later when the mirror's read-back sees it), the mirror rests that fill's exits at IBKR: a SELL limit at the main account's take-profit (40%) and a SELL stop-limit at its stop-loss (30%, limit 20% below the trigger), one OCA group (reduce on fill), GTC, prices on the $0.05 grid (target up, stop down). Before a mirrored sell, the platform's working exits on that contract are found at IBKR and cancelled, so exits rested before a restart are lifted too. The holding check counts an exit pair once. A target over the $5,000 premium ceiling is left out; the stop still rests. Refusals and errors are audited (`ibkr_mirror_exits*`) and never touch the simulator. `OPTPLAT_IBKR_RESTING_EXITS=0` switches it off.
+* Not done: when an exit fills at IBKR while the Mac is off, the simulator (the account of record) still holds until its own rules sell; IBKR then refuses that sell (nothing held) and the audit shows it. A buy still working when the platform restarts gets no exits. Exits are reduce-only and are not blocked by the kill switch.
+* Verified: `python -m pytest -q` 1165 passed (16 new). Not verified: against IBKR paper on the Mac.
