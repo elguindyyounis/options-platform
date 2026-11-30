@@ -1412,3 +1412,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Alerter unchanged since `4e207c1`. Read `agent_paper_policy.py` (see `docs/COMPARISON_ALERTER.md`): it only ever de-risks after an adverse later-holdout and never sizes up to chase a goal.
 * Changed (display only): `/api/not-taken` returns `items` (newest 8: time, symbol, contract, rule) and the Trades "not taken" strip lists them as text (UX-13, half). UX challenge UX-14 logged: a veto's list does not say whether it was right.
 * Verified: `python -m pytest -q` (all pass; 2 new tests incl. a node-harness check). Not verified: alerter tests, a browser view, real data, the Mac. No risk limit, lane or default changed. Not auto-deployed: the owner updates `~/options-platform` themselves; arrival is unconfirmed. Merge result: see PR.
+
+## 2026-11-30 (owner conversation): debate merged; no-trade alarm
+* #128 (committee room + self-switching debate, the 2026-11-28 patch) was merged by the agent working with the owner (rule 6; owner: "let's merge"). CI green, 1082 tests on the merged result.
+* No-trade alarm (owner: a whole day without a trade is "really critical"). `quietday.quiet_report` counts completed NYSE sessions in a row with no new entry for the main account (filled BUY_TO_OPEN) and every switched-on lane. One NO_TRADES_ANYWHERE item when nothing traded at all, otherwise one NO_TRADES item per quiet lane. Shown on `/api/errors` (so the scheduled error check sees it) and as ACTION lines on the Desk. Display only.
+* `.gitignore`: `*.zip`, `*.patch`, `pattern_research/`, `_to_delete/`, `.DS_Store`, preview HTML, so the local `optplat.db.zip` (checked: never committed) cannot reach this public repo.
+* Found: `market_clock.HOLIDAYS` has 2026 only. From 2027-01-01 the clock fails closed and nothing trades. Adding 2027 needs an official NYSE source and the owner (CLAUDE.md).
+* Verified: `python -m pytest -q` 1092 passed; `node --check` on app.js. Not verified: the Mac, a browser view.

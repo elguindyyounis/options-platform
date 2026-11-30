@@ -2522,6 +2522,12 @@
     return out;
   }
 
+  // Sessions that passed without a trade (owner, 2026-11-30: "really critical"). Pure function, exposed for tests.
+  function quietLines(q) {
+    if (!q || !Array.isArray(q.items)) return [];
+    return q.items.map((i) => ({ level: "bad", text: i.error + ". " + i.fix, detail: i.cause }));
+  }
+
   // Severity order for the glance list: things that need you come first, routine OK lines last.
   // Stable: lines of equal severity keep their original order. Pure function, exposed for tests.
   function orderGlance(items) {
@@ -2937,6 +2943,7 @@
       ]);
       const mirror = await api("/api/mirror").catch(() => null);
       S.mirror = mirror;
+      const quiet = await api("/api/quiet").catch(() => null);
       api("/api/regime").then(renderRegime).catch(() => renderRegime(null));
       api("/api/not-taken").then(renderNotTaken).catch(() => renderNotTaken(null));
       api("/api/next-session").then(renderNextDesk).catch(() => renderNextDesk(null));
@@ -2955,6 +2962,7 @@
       renderOrders(orders, mirror);
       syncControls(status, status.config);
       const glanceItems = buildGlance(health, status, portfolio, results, policy);
+      quietLines(quiet).forEach((q) => glanceItems.push(q));
       (S.readyLanes || []).forEach((l) => glanceItems.push({ level: "warn", text: "Lane " + l + " passed every decision check: review it on the Lanes page. Promoting or switching it off is your decision." }));
       const now = renderNow(glanceItems, { health, status, portfolio, report, trades: allTrades, decisions, shadow: shadowRep, since: S.since });
       renderGlance(glanceItems, now.needs.length);
@@ -3066,6 +3074,7 @@
     resizeTimer = setTimeout(() => { if (route() === "desk" && !$("equity-chart").hidden) drawEquity($("equity-chart"), S.lastPoints); }, 150);
   });
   window.optplatGlanceOrder = orderGlance;
+  window.optplatQuietLines = quietLines;
   window.optplatResearch = buildResearchProgress;
   window.optplatVerdict = decisionVerdict;
   window.optplatDecisionFilter = filterDecisions;

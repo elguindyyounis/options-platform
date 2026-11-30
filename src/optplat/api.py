@@ -506,7 +506,18 @@ def create_app(
                 mirror = (manager.broker.healthcheck() or {}).get("ibkr_mirror")
             except Exception:  # noqa: BLE001 - a broker without a status still gets its errors explained
                 mirror = None
-            return error_report(engine.last_cycle(), lanes, mirror if isinstance(mirror, dict) else None)
+            try:
+                from .quietday import quiet_report
+                quiet = quiet_report(engine.store, engine.config(), engine.provider.fictional, engine.clock())["items"]
+            except Exception:  # noqa: BLE001 - the alarm must never hide the other errors
+                quiet = [{"error": "no-trade check failed", "kind": "UNKNOWN", "symbol": None, "who": "agent", "cause": "The check "
+                          "that counts sessions without a trade raised.", "fix": "A code fix.", "code": None, "repeats": None, "alert": True}]
+            return error_report(engine.last_cycle(), lanes, mirror if isinstance(mirror, dict) else None, quiet)
+
+        @app.get("/api/quiet", dependencies=[Depends(auth)])
+        def quiet_sessions() -> dict[str, Any]:
+            from .quietday import quiet_report
+            return quiet_report(engine.store, engine.config(), engine.provider.fictional, engine.clock())
 
         @app.get("/api/challenge", dependencies=[Depends(auth)])
         def challenge_report() -> dict[str, Any]:
