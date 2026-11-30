@@ -564,6 +564,22 @@ def test_a_lane_remembers_what_its_last_check_did_and_why_it_did_not_trade():
     assert saved["opened"] == 0 and saved["at"] == now.isoformat() and "errors" in saved and "skips" in saved
 
 
+def test_a_quiet_check_does_not_erase_the_last_check_that_tried_something():
+    """2026-11-30: a swing lane decides once per bar, so the hourly checks after it overwrote the only explanation."""
+    now = datetime(2026, 11, 12, 15, 0, tzinfo=timezone.utc)
+    lane, prov, store, _ = make(replace(ol.FLOW, budget_usd=20000.0), now=now)
+    tried = {"lane": lane.p.lane, "at": now.isoformat(), "opened": [], "closed": [], "errors": [], "skips": ["AAPL: no call met the limits"], "skipped": 0}
+    lane._remember(tried)
+    later = (now + timedelta(hours=1)).isoformat()
+    lane._remember({"lane": lane.p.lane, "at": later, "opened": [], "closed": [], "errors": [], "skips": [], "skipped": 0})
+    last = json.loads(store.get_state(f"optlane_last_result:{lane.p.lane}", ""))
+    kept = json.loads(store.get_state(f"optlane_last_tried:{lane.p.lane}", ""))
+    assert last["at"] == later and last["skips"] == []
+    assert kept["at"] == now.isoformat() and kept["skips"] == ["AAPL: no call met the limits"]
+    rep = next(l for l in ol.OptionLanes(prov, store, clock=lambda: now).reports(now)["lanes"] if l["label"] == lane.p.label)
+    assert rep["last_tried"]["skips"] == ["AAPL: no call met the limits"] and rep["last_check"]["at"] == later
+
+
 def test_frozen_baseline_is_pinned_and_independent():
     """Challenge 3: the yardstick lane must never drift. Changing its settings is an owner decision (new lane id, new fingerprint)."""
     assert ol.params_fingerprint(ol.FROZEN_BASELINE) == ol.FROZEN_FINGERPRINT

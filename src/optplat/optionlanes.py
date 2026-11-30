@@ -484,12 +484,19 @@ class OptionLane:
             return out
 
     def _remember(self, out: dict[str, Any]) -> None:
-        """Keep what the last check did and why it did not trade, so the dashboard can answer "why no trades?"."""
+        """Keep what the last check did and why it did not trade, so the dashboard can answer "why no trades?".
+
+        A swing lane decides once per daily bar, so the hourly checks after that decision find nothing new and would
+        overwrite the one that explains it (2026-11-30: "Swing options, aggressive" showed an empty last check after five
+        quiet sessions). The last check that opened, closed, skipped or failed something is therefore also kept apart."""
         try:
-            self.store.set_state(f"optlane_last_result:{self.p.lane}", json.dumps({
+            saved = json.dumps({
                 "at": out["at"], "opened": len(out["opened"]), "closed": len(out["closed"]), "skipped": out.get("skipped", 0),
                 "errors": [str(e)[:220] for e in out["errors"][:8]], "error_count": len(out["errors"]),
-                "skips": [str(x)[:160] for x in out["skips"][:8]], "skip_count": len(out["skips"])}))
+                "skips": [str(x)[:160] for x in out["skips"][:8]], "skip_count": len(out["skips"])})
+            self.store.set_state(f"optlane_last_result:{self.p.lane}", saved)
+            if out["opened"] or out["closed"] or out["errors"] or out["skips"] or out.get("skipped", 0):
+                self.store.set_state(f"optlane_last_tried:{self.p.lane}", saved)
         except Exception:  # noqa: BLE001 - bookkeeping must never stop a lane
             pass
 
@@ -699,7 +706,8 @@ class OptionLanes:
         for p in ALL_PARAMS:
             rep = lane_report(self.store, p.lane, fict, now, rules=rules_text(p), limitations=LIMITATIONS, symbols=p.symbols or UNIVERSE, exit_text=EXIT_TEXT)
             raw = self.store.get_state(f"optlane_last_result:{p.lane}", "")
-            lanes.append({**rep, "last_check": json.loads(raw) if raw else None, "label": p.label, "kind": p.kind, "why": p.why, "experimental": p.experimental,
+            tried = self.store.get_state(f"optlane_last_tried:{p.lane}", "")
+            lanes.append({**rep, "last_check": json.loads(raw) if raw else None, "last_tried": json.loads(tried) if tried else None, "label": p.label, "kind": p.kind, "why": p.why, "experimental": p.experimental,
                           "params": {"budget_usd": p.budget_usd, "max_open": p.max_open, "dte": [p.dte_min, p.dte_max], "otm_pct": p.otm_pct,
                                      "stop_pct": p.stop_pct, "target_pct": p.target_pct, "both_ways": p.both_ways}})
             closed_all += self.store.lane_trades(p.lane, fict, 500)

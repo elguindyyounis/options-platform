@@ -1491,3 +1491,20 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Fix: an entry on or after a session ends the streak there, so a trade today clears the alarm at once. Lanes with no trade (flow-options; swing-options-aggr, last entry Nov 19) still alert.
 * Seen: `shortterm-options-base` made its first trade today (SPY); Backlog question updated.
 * Verified: `python -m pytest -q` 1145 passed; the new test fails on the old code. Not verified: on the Mac until the owner updates. Merge: see PR.
+
+## 2026-11-30 (scheduled error check, unattended): keep the lane check that tried something
+
+* Errors read at ~17:40 UTC (build 2c0712e, before #139): 7 NO_TRADES items. Five clear once the Mac runs #139 (they traded today).
+  Still quiet: `flow-options` (0 trades ever; first possible entries are today, see FL1 and the flow coverage backlog item: a
+  filter/data matter, reported, not changed) and `swing-options-aggr` (last entry Nov 19).
+* Why the aggressive swing lane is quiet could not be read: its last check was empty. Swing lanes decide once per daily bar, so the
+  hourly checks after the decision overwrite it. Its call rule is looser than the base lane's in every term, and the base lane bought
+  AXP this morning, so the aggressive lane most likely saw a signal and was stopped at contract choice or IBKR verification (both seen
+  live today on other lanes); unconfirmed.
+* Change: `_remember` also stores `optlane_last_tried:<lane>` when a check opened, closed, skipped or failed something;
+  `/api/optlanes` returns it as `last_tried`, the Options page shows it under Last check, and the private export carries the key.
+  No rule, limit, threshold or order path changed.
+* Verified: `python -m pytest -q` 1146 passed; the new test fails on the old code; `node --check` on app.js.
+  Not verified: the page in a browser, or on the Mac. Not merged: unattended run, left for review.
+* Seen, not changed: a swing bar is marked decided before the entry is tried, so a transient IBKR verification failure drops that
+  bar's signal until the next bar. Retrying would change lane behaviour: needs a reviewer's call.
