@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import socket
@@ -151,7 +152,10 @@ def main() -> None:
         from .ibkr_feed import OwnIBKRFeed
 
         # Owner decision 2026-11-30: the platform's own read-only IBKR connection (client 72), never the Alerter's.
-        provider = IBKRDataProvider(transport=OwnIBKRFeed())
+        # Daily bars are kept on disk beside the database, so a restart does not fetch every name from IBKR again.
+        cache_dir = os.environ.get("OPTPLAT_IBKR_CACHE_DIR") or str(
+            Path(os.environ.get("OPTPLAT_DB", "optplat.db")).resolve().parent / "ibkr_cache")
+        provider = IBKRDataProvider(transport=OwnIBKRFeed(cache_dir=cache_dir))
         provider.name = "ibkr-platform-research-only"
         if os.environ.get("OPTPLAT_DATA_FALLBACK", "yahoo") == "yahoo":
             # Owner decision 2026-11-27: Yahoo only where IBKR has no research data; never for order quotes.

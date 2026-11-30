@@ -17,13 +17,16 @@ import asyncio
 import json
 import math
 import os
+import re
 import threading
 import time
 from collections import deque
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .broker.ibkr import ALERTER_CLIENT_IDS, ALLOWED_PAPER_PORTS, LoopThread, is_paper_account
+from .market_clock import CLOSE, EARLY_CLOSE, EARLY_CLOSES, HOLIDAYS, NY, OPEN, is_open
 
 DEFAULT_FEED_CLIENT_ID = 72
 FEED_CALL_TIMEOUT_S = 40.0
@@ -35,7 +38,28 @@ PRICE_TOLERANCE = 0.005
 TARGET_DTES = (14, 35, 70, 180)
 STRIKES_PER_EXPIRY = 3
 STRIKE_CANDIDATES = 12        # nearest union strikes tried per expiry (each a cached one-contract check)
-DAILY_TTL_S, INTRADAY_TTL_S, CHAIN_TTL_S, STRIKES_TTL_S = 900, 60, 3600, 3600
+INTRADAY_TTL_S, CHAIN_TTL_S, STRIKES_TTL_S = 60, 3600, 3600
+# Daily bars only change once a day. A year of them is kept until a session closes (then fetched once more for the final
+# bar), and refreshed at most every DAILY_SESSION_REFRESH_S while the market is open (today's bar is still forming).
+# They are also kept on disk (OPTPLAT_IBKR_CACHE_DIR), so a restart does not fetch every name again.
+DAILY_SESSION_REFRESH_S = 7200
+CLOSE_SETTLE_S = 900          # IBKR's final daily bar is settled a few minutes after the close
+_SAFE_SYMBOL = re.compile(r"^[A-Z0-9.\-]{1,12}$")
+
+
+def last_settled_close(now: datetime) -> datetime:
+    """The most recent regular-session close (plus CLOSE_SETTLE_S) at or before ``now``. Daily bars fetched before it
+    are missing a completed bar."""
+    local = now.astimezone(NY)
+    for back in range(0, 15):
+        day = local.date() - timedelta(days=back)
+        if day.weekday() >= 5 or day in HOLIDAYS.get(day.year, frozenset()):
+            continue
+        close = EARLY_CLOSE if day in EARLY_CLOSES.get(day.year, frozenset()) else CLOSE
+        settled = datetime.combine(day, close, NY) + timedelta(seconds=CLOSE_SETTLE_S)
+        if settled <= local:
+            return settled.astimezone(timezone.utc)
+    return now - timedelta(days=15)
 
 
 class FeedError(RuntimeError):
@@ -60,10 +84,15 @@ class OwnIBKRFeed:
     # Platform request tiers for this connection (see ibkr_data.TIER_LIMITS). It is not shared with the Alerter, so the
     # old 27-of-30 share no longer applies; the total stays under HIST_PER_10_MIN, which this feed enforces anyway.
     budget_limits = {"trade": 50, "lanes": 40, "research": 24}
+    # The tiers above are checked against what this feed really sent to IBKR (``historical_used``), and a request the
+    # feed can answer from its cache (``would_spend`` False) costs nothing and is never held.
+    counts_real_cost = True
+    intraday_share = 20       # 5-minute-bar fetches per 10 minutes (the Alerter's shared service allowed 12)
+    daily_budget = 20         # new daily-bar fetches per 10 minutes for daily_bars() (was 15)
 
     def __init__(self, *, ib: Any = None, api: Any = None, runner: Optional[Callable[..., Any]] = None,
                  clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-                 monotonic: Callable[[], float] = time.monotonic) -> None:
+                 monotonic: Callable[[], float] = time.monotonic, cache_dir: Optional[str] = None) -> None:
         self.host = os.environ.get("IBKR_HOST", "127.0.0.1")
         self.port = int(os.environ.get("IBKR_PAPER_PORT", "7497"))
         self.client_id = int(os.environ.get("IBKR_DATA_CLIENT_ID", DEFAULT_FEED_CLIENT_ID))
@@ -77,6 +106,9 @@ class OwnIBKRFeed:
         self._clock, self._mono = clock, monotonic
         self._lock = threading.RLock()
         self._cache: dict[Any, tuple[float, Any]] = {}
+        self._daily: dict[str, tuple[datetime, dict]] = {}   # symbol -> (fetched at, UTC; the history answer)
+        where = cache_dir if cache_dir is not None else os.environ.get("OPTPLAT_IBKR_CACHE_DIR", "")
+        self._cache_dir = Path(where) if where else None
         self._hist: deque[float] = deque()
         self._last_hist = -1e9
         self._verified = False
@@ -145,7 +177,7 @@ class OwnIBKRFeed:
         return {"state": self.state, "connected": self.state == "CONNECTED", "execution_eligible": False,
                 "source": "platform-own", "client_id": self.client_id, "port": self.port,
                 "last_quote_at": self.last_quote_at, "last_error": self.last_error,
-                "historical_sent_10min": len(self._hist)}
+                "historical_sent_10min": self.historical_used()}
 
     # ---- helpers --------------------------------------------------------------------------------------------------
     def _cached(self, key: Any, ttl: float, make: Callable[[], Any]) -> Any:
@@ -159,6 +191,73 @@ class OwnIBKRFeed:
             for k in sorted(self._cache, key=lambda k: self._cache[k][0])[:1000]:
                 self._cache.pop(k, None)
         return value
+
+    def historical_used(self) -> int:
+        """Historical requests this feed sent to IBKR in the last 10 minutes (IBKR's own limit is 60)."""
+        now = self._mono()
+        with self._lock:
+            while self._hist and now - self._hist[0] > 600:
+                self._hist.popleft()
+            return len(self._hist)
+
+    def would_spend(self, resource: str, params: Optional[dict] = None) -> bool:
+        """Whether answering this request now would send a historical request to IBKR (a cache miss). Chains and
+        daily bars answered from the cache cost nothing, so the platform does not count them against its tiers."""
+        params = params or {}
+        sym = str(params.get("symbol", "")).upper()
+        if resource == "snapshot":
+            return self._daily_get(sym) is None
+        if resource == "history":
+            if params.get("interval", "1 day") == "5 mins":
+                hit = self._cache.get(("hist", sym, "5 mins"))
+                return not (hit and self._mono() - hit[0] <= INTRADAY_TTL_S)
+            return self._daily_get(sym) is None
+        return resource == "execution-quote"
+
+    # ---- daily bars: memory, then disk, then IBKR ----------------------------------------------------------------
+    def _daily_fresh(self, fetched: datetime) -> bool:
+        now = self._clock()
+        if fetched > now + timedelta(seconds=60) or fetched < last_settled_close(now):
+            return False          # a session closed since: a completed bar is missing
+        if is_open(now) and ((now - fetched).total_seconds() > DAILY_SESSION_REFRESH_S
+                             or fetched < datetime.combine(now.astimezone(NY).date(), OPEN, NY)):
+            return False          # today's bar is still forming (or did not exist yet when these were fetched)
+        return True
+
+    def _daily_path(self, sym: str) -> Optional[Path]:
+        if self._cache_dir is None or not _SAFE_SYMBOL.match(sym):
+            return None
+        return self._cache_dir / f"{sym}.json"
+
+    def _daily_get(self, sym: str) -> Optional[dict]:
+        hit = self._daily.get(sym)
+        if hit is None:
+            path = self._daily_path(sym)
+            try:
+                if path is not None and path.is_file():
+                    raw = json.loads(path.read_text())
+                    at = datetime.fromisoformat(raw["fetched_at"])
+                    value = raw["value"]
+                    if at.tzinfo is not None and value.get("symbol") == sym and value.get("bars"):
+                        hit = (at, value)
+                        self._daily[sym] = hit
+            except Exception:  # noqa: BLE001 - an unreadable cache file is a miss, never an error
+                hit = None
+        return hit[1] if hit is not None and self._daily_fresh(hit[0]) else None
+
+    def _daily_put(self, sym: str, value: dict) -> None:
+        at = self._clock()
+        self._daily[sym] = (at, value)
+        path = self._daily_path(sym)
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"fetched_at": at.isoformat(), "value": value}))
+            os.replace(tmp, path)
+        except OSError:
+            pass                  # the memory copy still works; the next restart just fetches again
 
     def _paced(self) -> None:
         """IBKR's historical limit: refuse rather than queue when the 10-minute window is used."""
@@ -246,7 +345,13 @@ class OwnIBKRFeed:
             if not rows:
                 raise FeedError(f"{symbol}: IBKR returned no bars")
             return {"symbol": symbol, "interval": interval, "bars": rows}
-        return self._cached(("hist", symbol, interval), INTRADAY_TTL_S if intraday else DAILY_TTL_S, make)
+        if intraday:
+            return self._cached(("hist", symbol, interval), INTRADAY_TTL_S, make)
+        found = self._daily_get(symbol)
+        if found is None:
+            found = make()
+            self._daily_put(symbol, found)
+        return found
 
     def _expiries(self, symbol: str) -> tuple[list[str], list[float]]:
         def make() -> list[str]:
@@ -310,7 +415,10 @@ class OwnIBKRFeed:
                 keys += [(symbol, _iso_day(e), "C", k, 100), (symbol, _iso_day(e), "P", k, 100)]
         self.stage = "quotes"
         rows = [self._row(key, t, now) for key, t in zip(keys, self._tickers(contracts))]
-        return {"symbol": symbol, "underlying": spot, "bars": [{"close": b["close"]} for b in bars],
+        closes = [b["close"] for b in bars]
+        if bars and bars[-1]["timestamp"] == now.astimezone(NY).date().isoformat() and spot:
+            closes[-1] = spot     # today's bar may be up to DAILY_SESSION_REFRESH_S old; its close is the live price
+        return {"symbol": symbol, "underlying": spot, "bars": [{"close": c} for c in closes],
                 "rows": rows, "as_of": now.isoformat()}
 
     def quotes(self, keys: list[tuple]) -> list[dict]:

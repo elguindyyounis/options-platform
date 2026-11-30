@@ -1518,3 +1518,11 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   The last check also keeps its note ("no scan yet"). Verification, filters, sizes and limits are unchanged.
 * Verified: `python -m pytest -q` 1149 passed; the 3 new tests fail on the old code. Not verified: live on the Mac.
 * Merged by the agent on the owner's go-ahead in conversation ("Yes", "Always yes"), after CI passed and pytest passed on the branch with current `main`.
+
+## 2026-12-01 (Claude, owner conversation): the IBKR budget counts what IBKR really receives
+
+* Owner: "we're requesting a lot of data from IBKR ... reaching our limits consistently ... check this on the desk page". Read live at 20:24 UTC: the platform had counted 28 budgeted requests (engine 20 chains, scanner held 48 times, lanes' 5-min bars held 3 times) while the feed had sent IBKR 10 historical requests. 225 of 272 newest data rows came from Yahoo.
+* Cause: the tiers (trade 50 / lanes 40 / research 24) counted every chain as one request, a rule from the Alerter's shared service. With the platform's own feed a chain only costs IBKR something when its daily bars are not cached, and they were cached only 15 minutes.
+* Change: `OwnIBKRFeed` reports `would_spend` and `historical_used`; `IBKRDataProvider` checks the tiers against that real count and never holds a cached answer (recorded as `*_cached`). Daily bars are fresh until a session close settles (16:15 New York, early closes and holidays from `market_clock`), refreshed every 2 hours while the market is open and once after the open, with today's close in a chain replaced by the live price. They are written to `ibkr_cache/` beside the database. The own feed's 5-minute-bar share is 20 (was 12) and its daily-bar budget 20 (was 15); IBKR's own limit is still enforced by the feed at 55 per 10 minutes. No risk limit, order path or verification rule changed.
+* Live, separately (owner asked "are we blocking trades?"): the main account was never held. Lane entries were stopped by IBKR verification on thin contracts (UNG, ASML, CRWD, GLD) and by the spread/open-interest filters, not by the budget. Both added to the backlog.
+* Verified: `python -m pytest -q` 1157 passed (8 new; 8 fail on the old code); `node --check` on app.js. Not verified: on the Mac against IBKR.
