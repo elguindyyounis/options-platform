@@ -21,6 +21,7 @@ from .marketdata import Bar, MarketDataProvider
 from .models import utcnow
 from .scanner import SECTOR_OF, UNIVERSE, completed_bars
 from .shortterm import lane_report
+from . import fees as fee_mod
 from .store import Store
 
 LANE = "swing-pullback"
@@ -146,7 +147,8 @@ class SwingLane:
             why = exit_reason(held, r) if r else None
             if why:
                 px = round(r["close"] * (1 - SLIPPAGE_PCT / 100), 4)
-                if self.store.lane_close(held["id"], now, px, why, {"day": r["day"].isoformat(), "close": round(r["close"], 4), "sma_slow": round(r["sma_slow"], 4)}):
+                if self.store.lane_close(held["id"], now, px, why, {"day": r["day"].isoformat(), "close": round(r["close"], 4), "sma_slow": round(r["sma_slow"], 4),
+                                                                       "fees_close": fee_mod.share_fees(held["quantity"], px, fee_mod.SELL)}):
                     out["closed"].append({"symbol": sym, "reason": why})
                     open_by.pop(sym)
         for sym in self.symbols:
@@ -173,7 +175,7 @@ class SwingLane:
                        "sma_slow": round(r["sma_slow"], 4), "rsi": r["rsi"], "rsi_prev": r["rsi_prev"], "rsi_dip": r["rsi_dip"],
                        "sigma_pct": round(r["sigma"] * 100, 3), "stop_pct": round(k, 2),
                        "stop": round(px * (1 - k / 100), 4), "target": round(px * (1 + TARGET_R * k / 100), 4),
-                       "max_hold_bars": MAX_HOLD_BARS}
+                       "max_hold_bars": MAX_HOLD_BARS, "fees_open": fee_mod.share_fees(qty, px, fee_mod.BUY), "fee_model": fee_mod.SOURCE}
             tid = self.store.lane_open(LANE, sym, now, px, qty, fict, payload)
             open_by[sym] = {"id": tid, "symbol": sym}
             out["opened"].append({"symbol": sym})

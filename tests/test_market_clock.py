@@ -42,8 +42,26 @@ def test_early_close_after_thanksgiving():
 
 
 def test_unknown_year_fails_closed():
-    open_, reason = session_status(utc(2027, 3, 3, 15, 0))
-    assert open_ is False and "2027" in reason
+    open_, reason = session_status(utc(2028, 3, 3, 15, 0))
+    assert open_ is False and "2028" in reason
+
+
+def test_2027_matches_the_nyse_calendar():
+    from datetime import date
+    from optplat.market_clock import EARLY_CLOSES, HOLIDAYS
+    assert len(HOLIDAYS[2027]) == 10 and date(2027, 7, 5) in HOLIDAYS[2027] and date(2027, 12, 24) in HOLIDAYS[2027]
+    assert EARLY_CLOSES[2027] == {date(2027, 11, 26)}
+    assert is_open(utc(2027, 1, 4, 15, 0))          # first session of 2027 (Monday)
+    assert not is_open(utc(2027, 1, 18, 15, 0))     # MLK Day
+    assert not is_open(utc(2027, 11, 26, 18, 30))   # after the 13:00 early close
+    assert ns_next_2026_close()
+
+
+def ns_next_2026_close():
+    from optplat import nextsession as ns
+    from datetime import datetime, timezone
+    s = ns.next_session(datetime(2026, 12, 31, 22, 0, tzinfo=timezone.utc))  # Dec 31 after the close
+    return s is not None and s["date"] == "2027-01-04" and "2027-01-01" in s["closed_days_before"]
 
 
 def test_naive_datetime_is_rejected():

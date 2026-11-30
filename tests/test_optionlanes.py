@@ -20,6 +20,7 @@ from optplat.store import Store
 from optplat.strategy import LiquidTrendStrategy
 from test_shortterm import OPEN, bar, end_of, first_signal_prefix, series
 from test_swing import after, first_signal, mk, pullback_rets
+from optplat.fees import BUY, SELL, option_fees, round_trip_option
 
 TOKEN = "t" * 24
 H = {"X-API-Token": TOKEN}
@@ -122,7 +123,7 @@ def test_an_ema_vwap_cross_up_buys_one_call_filled_at_the_ask_with_the_signal_re
     assert len(t) == 1 and out["opened"][0]["right"] == "C"
     o = t[0]["open_payload"]
     assert o["right"] == "C" and t[0]["entry_price"] == o["ask"] and o["multiplier"] == 100 and o["kind"] == "short"
-    assert o["fees_open"] == round(t[0]["quantity"] * 0.65, 2) and o["signal"]["direction"] == "up"
+    assert o["fees_open"] == option_fees(t[0]["quantity"], t[0]["entry_price"], BUY) > round(t[0]["quantity"] * 0.65, 2) and o["signal"]["direction"] == "up"
     assert o["dte"] >= SHORT.dte_min and t[0]["fictional"] == 1
     box[0] = now + timedelta(minutes=3)
     lane.step(force=True)
@@ -167,7 +168,7 @@ def test_premium_stop_closes_at_the_bid_and_writes_a_post_mortem():
     assert out["closed"] == [{"symbol": "SPY", "reason": "stop"}] and done["close_reason"] == "stop"
     assert done["exit_price"] == round(t["entry_price"] * 0.5, 10) or done["exit_price"] == pytest.approx(t["entry_price"] * 0.5)
     pm = done["close_payload"]["postmortem"]
-    assert "STOPPED_QUICKLY" in pm["tags"] and pm["lessons"] and pm["try_next"] and done["close_payload"]["fees_close"] == round(t["quantity"] * 0.65, 2)
+    assert "STOPPED_QUICKLY" in pm["tags"] and pm["lessons"] and pm["try_next"] and done["close_payload"]["fees_close"] == option_fees(t["quantity"], done["exit_price"], SELL)
 
 
 def test_premium_target_closes_at_the_bid():

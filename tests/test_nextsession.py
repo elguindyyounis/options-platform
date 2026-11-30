@@ -34,7 +34,7 @@ def test_next_session_skips_weekends_and_holidays_and_flags_early_closes():
 
 
 def test_no_calendar_means_no_promise():
-    assert ns.next_session(ny(2026, 12, 31, 17)) is None     # 2027 table not loaded: fail closed
+    assert ns.next_session(ny(2027, 12, 31, 17)) is None     # 2028 table not loaded: fail closed
 
 
 def test_last_close_uses_the_early_close():

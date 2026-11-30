@@ -3,6 +3,7 @@ import pytest
 from conformance import BrokerConformance
 from helpers import CONTRACT, make_intent, make_quote
 from optplat.broker import BrokerRejected, QuoteUnavailable, SimBroker
+from optplat.fees import BUY, SELL, option_fees, round_trip_option
 
 
 class TestSimBrokerConformance(BrokerConformance):
@@ -35,7 +36,7 @@ def test_fill_pays_ask_plus_slippage_and_reduces_cash():
     broker.set_quote(make_quote(1.90, 2.00))
     status = broker.submit_limit_order(make_intent(qty=2, limit=2.50))
     assert status.avg_fill_price == 2.01
-    assert broker.get_account().cash == round(10_000 - 2.01 * 100 * 2, 2)
+    assert broker.get_account().cash == round(10_000 - 2.01 * 100 * 2 - option_fees(2, 2.01, BUY), 2)
 
 
 def test_insufficient_cash_does_not_fill():
@@ -52,12 +53,12 @@ def test_account_says_when_a_position_is_carried_at_cost():
     broker.submit_limit_order(make_intent(qty=2, limit=2.50))
     marked = broker.get_account()
     assert marked.carried_at_cost == 0 and marked.to_dict()["carried_at_cost"] == 0
-    assert marked.equity == round(10_000 - 2.00 * 200 + 1.90 * 200, 2)  # marked at the bid
+    assert marked.equity == round(10_000 - 2.00 * 200 - option_fees(2, 2.00, BUY) + 1.90 * 200, 2)  # marked at the bid
     # The quote goes bad (crossed market): the position is held at cost and counted.
     broker.set_quote(make_quote(0.0, 0.0))
     carried = broker.get_account()
     assert carried.carried_at_cost == 1
-    assert carried.equity == 10_000  # cost, however far the option has really fallen
+    assert carried.equity == round(10_000 - option_fees(2, 2.00, BUY), 2)  # cost (less the fee paid), however far the option has really fallen
     assert carried.to_dict()["carried_at_cost"] == 1
 
 

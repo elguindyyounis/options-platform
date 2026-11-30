@@ -1432,3 +1432,15 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * `.gitignore`: `*.zip`, `*.patch`, `pattern_research/`, `_to_delete/`, `.DS_Store`, preview HTML, so the local `optplat.db.zip` (checked: never committed) cannot reach this public repo.
 * Found: `market_clock.HOLIDAYS` has 2026 only. From 2027-01-01 the clock fails closed and nothing trades. Adding 2027 needs an official NYSE source and the owner (CLAUDE.md).
 * Verified: `python -m pytest -q` 1092 passed; `node --check` on app.js. Not verified: the Mac, a browser view.
+
+## 2026-11-30 (owner conversation): fees on every trade
+* #129 (no-trade alarm) merged by the agent working with the owner.
+* `fees.py`: IBKR Pro Tiered option commission ($0.25 / $0.50 / $0.65 by premium, at least $1.00 an order) plus OCC $0.025, CAT $0.0003 and the highest listed ORF ($0.022) per contract, plus SEC and FINRA TAF on sells (TAF charged despite its Oct-Dec 2026 holiday). Shares: $0.005 a share, $1 minimum, 1% cap, SEC on sells (share figures from IBKR's Fixed schedule, not re-read today).
+* Before this: option lanes charged a flat $0.65 each way (no minimum, no third-party fees); the main account and the share lanes charged nothing. Old trades keep the fees stored with them.
+* Effect worth knowing: one $0.50 contract (the $1,000 account's size) pays about $2.10 round trip, over 4% of the premium.
+* Tests: 13 existing tests now expect fee-inclusive numbers (computed from fees.py, so stricter, not looser); 4 new. 1096 passed. Not verified: the Mac; exchange liquidity fees (not modeled).
+
+## 2026-11-30 (owner conversation): 2027 trading calendar
+* #130 (fees) merged by the agent working with the owner.
+* `market_clock`: NYSE 2027 holidays and the one 2027 early close (Nov 26), from https://www.nyse.com/trade/hours-calendars, read 2026-11-30, with the owner's OK ("Yes, add 2027"). Without it the clock failed closed from 2027-01-01 and nothing would trade.
+* Fail-closed tests moved from 2027 to 2028 (same check, the next unloaded year); new test pins the 2027 dates. 1097 passed.

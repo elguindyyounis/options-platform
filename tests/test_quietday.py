@@ -31,7 +31,7 @@ def test_sessions_skip_weekends_holidays_and_the_session_still_open():
 
 
 def test_sessions_stop_at_a_year_without_a_holiday_table():
-    assert completed_sessions(datetime(2027, 1, 6, 23, 0, tzinfo=timezone.utc), 5) == []
+    assert completed_sessions(datetime(2028, 1, 6, 23, 0, tzinfo=timezone.utc), 5) == []
 
 
 def test_streak_counts_quiet_sessions_until_the_newest_entry():
