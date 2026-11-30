@@ -441,6 +441,22 @@ class YahooDataProvider(MarketDataProvider):
             rows.extend(self._chain_rows(ticker, symbol, d))
         return MarketSnapshot(symbol, closes[-1], tuple(closes[-120:]), tuple(rows), self._clock(), self.name, False)
 
+    def open_interest(self, symbol: str, expiries: Sequence[date]) -> dict[tuple[date, str, float], int]:
+        """Prior-session open interest per (expiry, right, strike) for these expiries only. Exchanges publish open
+        interest once a day, so this is the same figure a live feed would show; contracts Yahoo lacks are left out."""
+        import yfinance as yf
+
+        ticker = yf.Ticker(symbol)
+        listed = set(ticker.options or [])
+        out: dict[tuple[date, str, float], int] = {}
+        for d in expiries:
+            if d.isoformat() not in listed:
+                continue
+            for row in self._chain_rows(ticker, symbol, d):
+                if row.open_interest is not None:
+                    out[(d, row.contract.right.value, float(row.contract.strike))] = row.open_interest
+        return out
+
     def daily_bars(self, symbols: Sequence[str], months: int = 2) -> dict[str, list[Bar]]:
         import yfinance as yf
 

@@ -248,3 +248,44 @@ def test_the_main_account_keeps_first_claim_on_the_platform_budget():
     now[0] += timedelta(seconds=601)
     with patch('optplat.ibkr_data._caller', return_value='scanner'):
         p._call('history', {'symbol': 'again'})      # the window frees
+
+
+def test_the_own_feed_declares_its_own_larger_tiers_and_they_are_enforced():
+    from optplat.ibkr_data import TIER_LIMITS, BudgetHeld
+    from optplat.ibkr_feed import HIST_PER_10_MIN, OwnIBKRFeed
+    lim = OwnIBKRFeed.budget_limits
+    assert lim['research'] < lim['lanes'] < lim['trade'] <= HIST_PER_10_MIN and lim['trade'] > TIER_LIMITS['trade']
+    calls, now = [], datetime(2026, 11, 30, 15, 1, tzinfo=timezone.utc)
+
+    def transport(resource, params=None, **_kw):
+        calls.append(resource)
+        return {'bars': []}
+
+    transport.budget_limits = dict(lim)
+    p = IBKRDataProvider(transport, clock=lambda: now)
+    assert p.usage()['tiers']['limits'] == lim
+    with patch('optplat.ibkr_data._caller', return_value='swing'):
+        for i in range(lim['lanes']):
+            p._call('history', {'symbol': f'S{i}'})
+        with pytest.raises(BudgetHeld):
+            p._call('history', {'symbol': 'X'})
+    with patch('optplat.ibkr_data._caller', return_value='engine'):
+        for i in range(lim['trade'] - lim['lanes']):
+            p._call('history', {'symbol': f'E{i}'})
+        with pytest.raises(BudgetHeld):
+            p._call('history', {'symbol': 'X'})
+    assert len(calls) == lim['trade']
+
+
+def test_a_transport_without_its_own_tiers_keeps_the_shared_service_limits_and_bad_tiers_are_refused():
+    from optplat.ibkr_data import TIER_LIMITS
+
+    def plain(resource, params=None, **_kw):
+        return {}
+    assert IBKRDataProvider(plain).tier_limits == TIER_LIMITS
+
+    def bad(resource, params=None, **_kw):
+        return {}
+    bad.budget_limits = {'trade': 10, 'lanes': 20, 'research': 5}
+    with pytest.raises(ValueError):
+        IBKRDataProvider(bad)

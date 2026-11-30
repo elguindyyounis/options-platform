@@ -251,3 +251,102 @@ def test_data_feed_endpoint_and_panel():
         assert body["by_source"] == {"yahoo": 1} and body["rows"][0]["symbol"] == "AAA" and body["connection"]
         html, js = c.get("/").text, c.get("/static/app.js").text
     assert 'id="feed-panel"' in html and "/api/data-feed" in js and "renderFeed" in js
+
+
+# ---- open interest the IBKR feed does not send (2026-11-30) -----------------------------------------------------
+
+class OIYahoo(FakeYahoo):
+    def __init__(self, oi=None, fail=False):
+        super().__init__()
+        self.oi, self.fail = oi or {}, fail
+
+    def open_interest(self, symbol, expiries):
+        self.calls.append(("open_interest", symbol, tuple(expiries)))
+        if self.fail:
+            raise ConnectionError("yahoo down")
+        return {k: v for k, v in self.oi.items() if k[0] in expiries}
+
+
+def _ibkr_rows_without_oi(*strikes):
+    rows = tuple(replace(_row(k), open_interest=None) for k in strikes)
+    return MarketSnapshot("AAA", 100.0, (100.0,) * 5, rows, NOW, "ibkr-shared-research-only", False)
+
+
+def test_missing_ibkr_open_interest_is_filled_from_yahoo_for_those_contracts_only():
+    exp = _row().contract.expiry
+    y = OIYahoo({(exp, "C", 102.0): 750})
+    p, _ = _wrap(FakeIBKR(_ibkr_rows_without_oi(102.0, 104.0)), y)
+    got = p.snapshot_window("AAA", 7, 60)
+    assert [r.open_interest for r in got.rows] == [750, None]       # a contract Yahoo lacks stays unknown
+    assert got.source == "ibkr-shared-research-only"                 # prices and label stay IBKR's
+    assert [(r.bid, r.ask, r.volume) for r in got.rows] == [(4.9, 5.1, 100)] * 2
+    assert p.fallback_counts["snapshot"] == 0 and "snapshot" not in y.calls
+    assert p.health()["yahoo_fallback"]["open_interest_filled"]["AAA"]["rows"] == 1
+
+
+def test_open_interest_is_fetched_once_per_symbol_expiry_and_day():
+    exp = _row().contract.expiry
+    y = OIYahoo({(exp, "C", 102.0): 750})
+    p, _ = _wrap(FakeIBKR(_ibkr_rows_without_oi(102.0)), y)
+    p.snapshot("AAA")
+    p.snapshot("AAA")
+    assert [c for c in y.calls if c[0] == "open_interest"] == [("open_interest", "AAA", (exp,))]
+
+
+def test_yahoo_open_interest_failure_leaves_rows_unknown_and_never_raises():
+    snap = _ibkr_rows_without_oi(102.0)
+    p, _ = _wrap(FakeIBKR(snap), OIYahoo(fail=True))
+    assert p.snapshot("AAA") is snap
+
+
+def test_ibkr_rows_that_have_open_interest_never_ask_yahoo():
+    y = OIYahoo()
+    p, _ = _wrap(FakeIBKR(_snap("ibkr-shared-research-only")), y)
+    p.snapshot("AAA")
+    assert y.calls == []
+
+
+def test_filled_open_interest_lets_the_main_strategy_see_a_liquid_contract():
+    from optplat.strategy import LiquidTrendStrategy
+    closes = tuple(80.0 + i * 0.5 for i in range(60))
+    exp = NOW.date() + timedelta(days=30)
+    row = ChainRow(OptionContract("AAA", exp, Right.CALL, closes[-1]), 4.9, 5.0, 500, None, 0.3)
+    snap = MarketSnapshot("AAA", closes[-1], closes, (row,), NOW, "ibkr-shared-research-only", False)
+    s = LiquidTrendStrategy()
+    assert s.propose(snap, NOW) == []
+    p, _ = _wrap(FakeIBKR(snap), OIYahoo({(exp, "C", float(closes[-1])): 5000}))
+    assert len(s.propose(p.snapshot("AAA"), NOW)) == 1
+
+
+def test_yahoo_open_interest_reads_only_the_listed_expiries_asked_for(monkeypatch):
+    import sys
+    import types
+    from optplat.marketdata import YahooDataProvider
+
+    asked = []
+
+    class Table:
+        def __init__(self, recs):
+            self.recs = recs
+
+        def to_dict(self, _how):
+            return self.recs
+
+    class FakeTicker:
+        options = ("2026-12-18", "2027-01-15")
+
+        def __init__(self, symbol):
+            pass
+
+        def option_chain(self, e):
+            asked.append(e)
+            return types.SimpleNamespace(
+                calls=Table([{"strike": 100, "bid": 1.0, "ask": 1.1, "openInterest": 900},
+                             {"strike": 105, "bid": 0.5, "ask": 0.6, "openInterest": None}]),
+                puts=Table([{"strike": 100, "bid": 1.2, "ask": 1.3, "openInterest": 40}]))
+
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=FakeTicker))
+    from datetime import date
+    got = YahooDataProvider().open_interest("AAA", [date(2026, 12, 18), date(2026, 12, 24)])
+    assert asked == ["2026-12-18"]
+    assert got == {(date(2026, 12, 18), "C", 100.0): 900, (date(2026, 12, 18), "P", 100.0): 40}

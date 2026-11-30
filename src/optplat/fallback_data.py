@@ -9,13 +9,19 @@ The owner said IBKR is preferred and Yahoo should be used only when there is rea
 * Anything that can lead to an order never falls back: ``quotes_for``, ``decision_quotes_for`` and ``execution_quote``
   are IBKR's alone, and ``execution_veto`` stays on. A Yahoo quote has no verified time, so the risk policy would
   refuse it anyway; this keeps it from ever being offered.
+* Open interest (2026-11-30): the platform's own IBKR feed sends bid/ask and volume but no open interest, so every IBKR
+  chain row failed the strategies' open-interest check ("not reported by the data provider"). An IBKR chain whose rows
+  lack it gets the prior session's open interest from Yahoo for those exact contracts (exchanges publish it once a day,
+  so it is the same figure). Prices, volume, times and the source label stay IBKR's; a contract Yahoo lacks stays
+  unknown and still fails. Cached per symbol, expiry and New York day.
 """
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Callable, Optional, Sequence
 
+from .market_clock import NY
 from .marketdata import MarketDataProvider, MarketSnapshot
 from .models import OptionContract, Quote
 
@@ -39,6 +45,8 @@ class IBKRWithYahooFallback(MarketDataProvider):
         self.last_chain_why: dict[str, str] = {}  # per symbol: why the newest chain did not come from IBKR
         # The data feed record (owner, 2026-11-30): per (kind, symbol) where the newest data came from and why.
         self.feed: dict[tuple[str, str], dict[str, Any]] = {}
+        self._oi: dict[tuple[str, date, date], dict[tuple[date, str, float], int]] = {}  # (symbol, NY day, expiry)
+        self.oi_filled: dict[str, dict[str, Any]] = {}  # per symbol: rows given Yahoo open interest, and when
 
     # ---- the order path: IBKR only, never Yahoo
     def quotes_for(self, contracts: Sequence[OptionContract]) -> list[Quote]:
@@ -80,7 +88,7 @@ class IBKRWithYahooFallback(MarketDataProvider):
             if snap.rows:
                 self.last_chain_why.pop(symbol, None)
                 self._record("chain", symbol, "ibkr", len(snap.rows))
-                return snap
+                return self._with_open_interest(symbol, snap)
             why: str = "IBKR returned no usable quotes"
         except Exception as exc:  # noqa: BLE001
             snap, why = None, f"IBKR failed: {type(exc).__name__}: {str(exc)[:80]}"
@@ -95,6 +103,39 @@ class IBKRWithYahooFallback(MarketDataProvider):
         self._note("snapshot", symbol, why)
         self._record("chain", symbol, "yahoo", len(out.rows), why)
         return out
+
+    def _with_open_interest(self, symbol: str, snap: MarketSnapshot) -> MarketSnapshot:
+        """Fill open interest the IBKR rows lack from Yahoo's prior-session figure; any failure leaves them unknown."""
+        missing = sorted({r.contract.expiry for r in snap.rows if r.open_interest is None})
+        if not missing:
+            return snap
+        yahoo = self._yahoo()
+        reader = getattr(yahoo, "open_interest", None)
+        if not callable(reader):
+            return snap
+        day = self._clock().astimezone(NY).date()
+        want = [e for e in missing if (symbol, day, e) not in self._oi]
+        if want:
+            try:
+                got = reader(symbol, want)
+            except Exception:  # noqa: BLE001 - no open interest means the rows stay unknown (and fail), never a crash
+                return snap
+            for e in want:
+                self._oi[(symbol, day, e)] = {k: v for k, v in got.items() if k[0] == e}
+            for k in [k for k in self._oi if k[1] != day]:
+                del self._oi[k]
+        rows, filled = [], 0
+        for r in snap.rows:
+            if r.open_interest is None:
+                c = r.contract
+                oi = self._oi.get((symbol, day, c.expiry), {}).get((c.expiry, c.right.value, float(c.strike)))
+                if oi is not None:
+                    r = replace(r, open_interest=oi)
+                    filled += 1
+            rows.append(r)
+        self.oi_filled[symbol] = {"rows": filled, "of": len(snap.rows), "source": "yahoo prior-session open interest",
+                                  "at": self._clock().isoformat()}
+        return replace(snap, rows=tuple(rows)) if filled else snap
 
     def snapshot(self, symbol: str) -> MarketSnapshot:
         return self._chain(symbol, lambda p: p.snapshot(symbol))
@@ -145,7 +186,8 @@ class IBKRWithYahooFallback(MarketDataProvider):
         h = self.primary.health()
         h = dict(h) if isinstance(h, dict) else {"primary": h}
         h["yahoo_fallback"] = {"available": self._fallback_error is None, "error": self._fallback_error,
-                               "counts": dict(self.fallback_counts), "last": self.last_fallback}
+                               "counts": dict(self.fallback_counts), "last": self.last_fallback,
+                               "open_interest_filled": dict(self.oi_filled)}
         usage = getattr(self.primary, "usage", None)
         if callable(usage):
             try:

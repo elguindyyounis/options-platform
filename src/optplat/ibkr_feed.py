@@ -57,6 +57,10 @@ def _iso_day(s: str) -> str:
 class OwnIBKRFeed:
     """Callable like the old HTTP transport: ``feed(resource, params, timeout=...) -> dict``."""
 
+    # Platform request tiers for this connection (see ibkr_data.TIER_LIMITS). It is not shared with the Alerter, so the
+    # old 27-of-30 share no longer applies; the total stays under HIST_PER_10_MIN, which this feed enforces anyway.
+    budget_limits = {"trade": 50, "lanes": 40, "research": 24}
+
     def __init__(self, *, ib: Any = None, api: Any = None, runner: Optional[Callable[..., Any]] = None,
                  clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
                  monotonic: Callable[[], float] = time.monotonic) -> None:

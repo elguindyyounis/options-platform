@@ -1477,3 +1477,11 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 ## 2026-11-30 (Claude): own feed checks a few strikes near spot instead of whole expiries
 
 * Live after deploy: the own feed connected (client 72) and served SPY daily bars (251), but the SPY chain timed out: listing every contract of an SPY expiry is hundreds of contracts. Now each sampled expiry tries the 12 union strikes nearest spot with cached one-contract checks (listed or not) and keeps the first 3 listed in both rights. A failed snapshot names its step (bars, spot, chain, strikes, quotes). Verified: pytest 1136. Merged on the owner's standing instruction.
+
+## 2026-11-30 (Claude, owner conversation): open interest for IBKR chains; own-feed request tiers
+
+* Found live at 10:00 ET: the main account proposed nothing on SPY, QQQ, NVDA and GD because every contract was "volume or open interest not reported by the data provider (treated as failing)". The own IBKR feed sends `open_interest: None` on every row, so no IBKR chain could ever pass an open-interest check (main strategy and option lanes alike).
+* `IBKRWithYahooFallback`: an IBKR chain whose rows lack open interest gets the prior session's figure from Yahoo for those exact contracts (`YahooDataProvider.open_interest`), cached per symbol, expiry and New York day. Prices, volume, times and the IBKR source label are unchanged; a contract Yahoo lacks stays unknown and still fails; any Yahoo error leaves the rows as they were. `health()` reports how many rows were filled per symbol. No limit or threshold changed.
+* `IBKRDataProvider` takes per-transport request tiers; `OwnIBKRFeed` declares trade 50 / lanes 40 / research 24 per 10 minutes (was 27/21/12, sized for the Alerter's shared 30). The feed still paces IBKR historical requests at 55 per 10 minutes itself. Needed for the owner's larger main-account watchlist without starving the lanes.
+* Owner decision 2026-11-30 (in conversation): mirror more lanes to IBKR paper and trade more on the main account. Not done here, see the agent board: mirroring short-term and challenge lanes conflicts with the risk policy every IBKR order must pass (min 7 DTE, 1% position, 15% spread), which an agent may not loosen.
+* Verified: `python -m pytest -q` 1144 passed (8 new). Not verified: live Yahoo open interest on the Mac (checked after deploy).
