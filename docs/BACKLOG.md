@@ -48,6 +48,8 @@ Own data the owner provides stays out of commits and logs, and results are label
 
 ## Next up
 
+* **Flow lane coverage (found 2026-11-30, display first).** Half of the Nov 27 sightings (20 of 40) have an UNCLEAR side, and the lane needs BUY or SELL plus rising open interest, so those can never qualify. Show on the Lanes page how many sightings reach each step (sighted, side known, open interest rose, extreme, entered) so a quiet flow lane is explained, not guessed. Changing the qualifying rule needs a new lane id (FL1).
+
 0000000. **Capital plan lanes (owner, 2026-11-28).** Plan: https://claude.ai/artifact/GnYyVRc5TaVxJDTY3bvYjp. Lane 1, the
    $1,000 account, is built (see Done). Still open, each paper only and written down before its first result: (2) the
    short-term signal as one- or two-strike debit spreads; (3) LEAPS, 12 to 24 months, delta about 0.75, on SPY/QQQ/core
@@ -148,6 +150,8 @@ Existing items, in order:
 * Multi-leg support is deliberately out of scope until single-leg paper results are understood.
 
 ## Done
+
+* **FL1 registered** (owner 2026-11-30): pass test for the `flow-options` lane, written before its first trade. The lane had made 0 trades because the scanner's first real unusual sightings are from Nov 27 and the lane needs the next day's open interest, so its first possible entries are the Nov 30 open.
 
 * **Outcome scoring fixed** (owner 2026-11-30): `journal.forward_return` and `signals.study_signal` re-checked recorded snapshots against the cycle START time, so a download that finished >5 s later read as "ahead of the clock" and the outcome was UNOBSERVABLE (about 90% of 4h and 24h outcomes). Now judged at the snapshot's own time when within one cycle (`read_moment`). Agent weights had not moved since Nov 12 because of this.
 

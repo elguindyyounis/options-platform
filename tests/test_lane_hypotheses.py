@@ -138,4 +138,49 @@ def test_report_reads_real_trades_and_survives_a_failed_spy_fetch():
             raise RuntimeError("offline")
 
     r = lh.report(Store(), Broken())
-    assert [x["id"] for x in r] == ["SW1", "ST1"] and all(x["verdict"] == "COLLECTING" for x in r)
+    assert [x["id"] for x in r] == ["SW1", "ST1", "FL1"] and all(x["verdict"] == "COLLECTING" for x in r)
+
+
+# ------------------------------------------------------------ FL1: the unusual-flow option lane
+def fl1_trade(symbol, day, ret_pct, qty=1, fee_in=1.0, fee_out=1.0, premium=2.0):
+    t = trade(lh.FL1.lane, symbol, day, ret_pct)
+    t.update(entry_price=premium, exit_price=premium * (1 + ret_pct / 100), quantity=qty,
+             open_payload={"fees_open": fee_in}, close_payload={"fees_close": fee_out})
+    return t
+
+
+FL_SYMS = ["NVDA", "AAPL", "TSLA", "AMD", "META", "AMZN", "MSFT", "GOOGL", "NFLX", "COIN", "PLTR", "SPY"]
+
+
+def test_fl1_is_registered_before_the_flow_lane_could_trade_and_is_its_own_family():
+    assert lh.FL1.first_day == date(2026, 11, 30) and lh.FL1.lane == "flow-options"
+    assert lh.FL1 not in lh.REGISTERED and lh.FL1 in lh.ALL_REGISTERED
+    assert lh.FL1.family_size == 1 and lh.FL1.stress_pct > 0 and lh.FL1.net_of_fees
+    assert lh.SW1.family_size == lh.ST1.family_size == lh.FAMILY_SIZE == 2  # SW1/ST1 correction unchanged
+
+
+def test_fl1_subtracts_recorded_fees_and_the_stress_cost():
+    # $200 premium + $1 fee in; sold for $220 less $1 fee: (219 / 201 - 1) = +8.955%, minus 2 points of stress
+    obs, used, _ = lh.observations(lh.FL1, [fl1_trade("NVDA", date(2026, 11, 30), 10.0)])
+    assert used == 1 and abs(obs[0]["ret_pct"] - ((219 / 201 - 1) * 100 - 2.0)) < 1e-9
+
+
+def test_fl1_ignores_trades_before_registration_and_other_lanes():
+    early = fl1_trade("NVDA", date(2026, 11, 27), 50.0)
+    other = {**fl1_trade("NVDA", date(2026, 11, 30), 50.0), "lane": "swing-options"}
+    assert lh.observations(lh.FL1, [early, other])[1] == 0
+
+
+def test_fl1_gain_eaten_by_fees_and_costs_fails():
+    days = sessions(date(2026, 11, 30), 20)
+    trades = [fl1_trade(FL_SYMS[i % len(FL_SYMS)], d, 1.5) for i, d in enumerate(days) for _ in range(1)]
+    trades += [fl1_trade(FL_SYMS[(i + 5) % len(FL_SYMS)], d, 1.5) for i, d in enumerate(days)]
+    r = lh.evaluate(lh.FL1, trades)
+    assert r["observations"] >= lh.FL1.sample and r["verdict"] == "FAILED_CRITERIA"
+
+
+def test_fl1_consistent_net_gain_passes_at_its_own_95_percent_level():
+    days = sessions(date(2026, 11, 30), 20)
+    trades = [fl1_trade(FL_SYMS[(i + k) % len(FL_SYMS)], d, 12.0 + (i * 7 + k * 3) % 5) for i, d in enumerate(days) for k in range(2)]
+    r = lh.evaluate(lh.FL1, trades)
+    assert r["verdict"] == "PASSED_CRITERIA" and abs(r["ci_level"] - 0.95) < 1e-9
