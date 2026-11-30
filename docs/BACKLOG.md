@@ -132,7 +132,7 @@ Existing items, in order:
 
 * From the outside-repository review (`docs/EXTERNAL_REPOS_2026-11-27.md`): a seeded random-entry null row in exit replay and
   lane results; TRA's typed-judge pattern if a news source is chosen; Cboe chains as a quote cross-check (owner: data source);
-  resting stop/target orders at IBKR paper (owner: order types under hard rule 1); swing-lane "reason to buy" hypotheses
+  resting stop/target orders at IBKR paper (owner: order types under hard rule 1; taken off the critical path 2026-12-01: they would protect only the IBKR copy of the main account, not the simulated lanes, and would disagree with the simulator's record; revisit for live trading); swing-lane "reason to buy" hypotheses
   (relative strength, volatility contraction), registered before use.
 
 * Recorder storage: snapshots are about 20 KB of JSON each. At the default 5-minute interval and two
@@ -151,6 +151,7 @@ Existing items, in order:
 
 ## Done
 
+* **End-to-end test for the $1,000 account** (owner critical path 2026-11-30): `tests/test_e2e_small_account.py` drives the engine's own lane call (not forced, market hours enforced) through an entry, a target exit, the account report over the API and the no-trade alarm. Removing the $1,000 lane from the lane step makes it fail.
 * **A trade in today's session clears the no-trade alarm at once** (errorfix 2026-11-30, owner in conversation: "Errors are still there"): lanes that traded in the morning still read "10+" because only completed sessions were checked for entries.
 * **No-trade alarm counts only sessions a trader existed for** (errorfix 2026-11-30): the main account (new epoch after the Nov 27 close) and the $1,000 account (added Nov 28) read "10+ sessions quiet" with no session behind them. `quietday` now starts the main account's count at its epoch and the $1,000 account's at its first session; the platform-wide streak is sessions with no entry by anything switched on.
 * **Open question (owner/agent):** `shortterm-options-base` has 0 trades ever while `frozen-baseline-options`, with identical settings, made 13 since Nov 23. Base runs first in each pass; suspected: IBKR's per-contract verification refusing the first request for a contract and accepting later ones. Unconfirmed: lane skips are kept for the last check only. Next step: keep each lane's skip reasons per session. Update 2026-11-30 17:20 UTC: base opened its first trade (SPY, 17:07 UTC), so it is not blocked outright; the gap with the frozen lane is still unexplained.

@@ -1491,3 +1491,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Fix: an entry on or after a session ends the streak there, so a trade today clears the alarm at once. Lanes with no trade (flow-options; swing-options-aggr, last entry Nov 19) still alert.
 * Seen: `shortterm-options-base` made its first trade today (SPY); Backlog question updated.
 * Verified: `python -m pytest -q` 1145 passed; the new test fails on the old code. Not verified: on the Mac until the owner updates. Merge: see PR.
+
+## 2026-12-01 (owner conversation): end-to-end test for the $1,000 account
+* Why: every lane step swallows exceptions, so a wiring break shows up only as a quiet day. The go-live goal rests on this lane.
+* Change: `tests/test_e2e_small_account.py`: engine switch and market hours, unforced lane call, entry of a contract of $1.00 or less, target exit after the lane's throttle, account report via `/api/small-account` after both fees, and the no-trade alarm reading the entry. Demo data, fictional.
+* Checked it bites: with the $1,000 lane's step removed from `OptionLanes.step`, the test fails.
+* Decision (owner delegated): resting stop/target orders at IBKR paper dropped from the critical path; see Ideas.
+* Verified: `python -m pytest -q` 1150 passed. Not verified: real IBKR data (the test uses the demo provider).
