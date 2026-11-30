@@ -1,7 +1,7 @@
 #!/bin/bash
 # One-time setup so the platform keeps running while the owner sleeps (owner request 2026-12-01, items 1-3):
 #   1. IB Gateway, logged in to the PAPER account by IBC: daily auto-restart, weekly full re-login, restarted if it stops.
-#   2. The Mac stays awake during US market hours (and wakes itself shortly before them).
+#   2. The Mac wakes itself before US market hours (the platform itself keeps it awake while it runs: keepawake.py).
 #   3. An alarm when IBKR data stops during market hours (Mac notification; phone push if a ntfy topic is set).
 # Safe to re-run. It never prints the password. Usage:
 #   bash ~/Applications/OptionsPlatform/deploy/setup_unattended_mac.sh
@@ -86,9 +86,6 @@ write_plist() {  # label, extra keys, program arguments...
 write_plist com.optionsplatform.ibgateway '<key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>60</integer>' \
   /bin/bash "$HOME/ibc/run-gateway.sh"
 
-# ---- 2. Stay awake in US hours -------------------------------------------------------------------------------------
-write_plist com.optionsplatform.awake '<key>KeepAlive</key><true/>' /bin/bash "$APP/deploy/stay_awake.sh"
-
 # ---- 3. Data alarm (every 5 minutes) -------------------------------------------------------------------------------
 write_plist com.optionsplatform.feedalarm '<key>StartInterval</key><integer>300</integer>' \
   "$APP/.venv/bin/python" -m optplat.feed_alarm
@@ -98,7 +95,7 @@ if ! grep -q '^OPTPLAT_ALERT_NTFY_TOPIC=' "$DATA/config.env" 2>/dev/null; then
 fi
 TOPIC="$(sed -n 's/^OPTPLAT_ALERT_NTFY_TOPIC=//p' "$DATA/config.env" | head -n1)"
 
-for l in com.optionsplatform.ibgateway com.optionsplatform.awake com.optionsplatform.feedalarm; do
+for l in com.optionsplatform.ibgateway com.optionsplatform.feedalarm; do
   launchctl bootout "gui/$(id -u)/$l" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$AGENTS/$l.plist"
 done
@@ -106,7 +103,7 @@ done
 echo
 echo "Done. IB Gateway is starting and logging in to the paper account (about a minute)."
 echo "Wake before US hours: macOS asks for YOUR MAC password once to schedule it."
-sudo pmset repeat wakeorpoweron MTWRF 20:15:00 || echo "Skipped: the Mac will not wake itself; keep it awake in the evening."
+sudo pmset repeat wakeorpoweron MTWRF 20:00:00 || echo "Skipped: the Mac will not wake itself; keep it awake in the evening."
 echo
 echo "Phone alerts: install the free 'ntfy' app and subscribe to this topic (keep it private):"
 echo "    $TOPIC"
