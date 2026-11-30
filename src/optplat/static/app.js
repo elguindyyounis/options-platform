@@ -1977,6 +1977,13 @@
       if (ck.skip_count > ck.skips.length) lc.appendChild(el("li", "and " + (ck.skip_count - ck.skips.length) + " more skipped."));
       if (!ck.errors.length && !ck.skips.length && !ck.opened && !ck.closed) lc.appendChild(el("li", "No signal met this lane's rules, so nothing was tried."));
     }
+    const lt = lane.last_tried;
+    if (lt && (!ck || lt.at !== ck.at)) {
+      lc.appendChild(el("li", "Last time it tried something, " + lt.at.slice(0, 19).replace("T", " ") + " UTC: opened " + lt.opened + ", closed " + lt.closed + "."));
+      lt.errors.forEach((x) => lc.appendChild(el("li", "Problem: " + x, "warn")));
+      lt.skips.forEach((x) => lc.appendChild(el("li", "Skipped: " + x)));
+      if (lt.skip_count > lt.skips.length) lc.appendChild(el("li", "and " + (lt.skip_count - lt.skips.length) + " more skipped."));
+    }
     const r = $("op-rules"), l = $("op-limits");
     r.replaceChildren(); l.replaceChildren();
     lane.rules.forEach((x) => r.appendChild(el("li", x)));
