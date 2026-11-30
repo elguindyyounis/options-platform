@@ -52,8 +52,14 @@ Own data the owner provides stays out of commits and logs, and results are label
   are "too expensive for the size cap" on $1,000, so the account may sit idle. A one-strike-wide debit spread costs a
   fraction of the call. Build order: a simulated spread lane first (needs the multi-leg position model noted under the
   capital plan), then an IBKR paper combo order only after the owner approves the order-path change (hard rule 1).
-* **Lane thesis and review loop (owner, 2026-12-01).** Every lane states what it bets on, why it should work, and what
-  would prove it wrong; a scheduled review explains which lanes win or lose and proposes the next pre-registered change.
+* **Lane thesis and review loop (owner, 2026-12-01).** Started: `docs/LANE_PLAYBOOK.md` (thesis, evidence, pre-trade
+  checklist, repo lessons) and a weekly Lane Review scheduled task. Still open from it:
+  * "Cheapest fit" flag: when every higher-ranked name failed the size cap, the Desk says the trade was what was left.
+  * Regime gate for the swing family (TRA: trend setups only in trends); a new lane id, pre-registered.
+  * Stage and regime column per lane on the Lanes page; deflated result for the best of N lanes (Vibe-Trading).
+  * *Owner decision:* ATR-scaled stops instead of one fixed percentage (exit thresholds are the owner's).
+  * *Owner decision:* point the $1,000 options account at the short-term family (the only one with wins so far,
+    n tiny) instead of liquid-trend.
 
 * **Flow lane coverage (found 2026-11-30, display first).** Half of the Nov 27 sightings (20 of 40) have an UNCLEAR side, and the lane needs BUY or SELL plus rising open interest, so those can never qualify. Show on the Lanes page how many sightings reach each step (sighted, side known, open interest rose, extreme, entered) so a quiet flow lane is explained, not guessed. Changing the qualifying rule needs a new lane id (FL1).
 
