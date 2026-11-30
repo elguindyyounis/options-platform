@@ -108,3 +108,53 @@ def test_dashboard_reads_the_alarm_and_puts_it_first(client=None):
     js = (Path(__file__).resolve().parents[1] / "src/optplat/static/app.js").read_text()
     assert 'api("/api/quiet")' in js and "quietLines(quiet).forEach" in js
     assert 'level: "bad"' in js.split("function quietLines")[1].split("}")[0]  # an alarm, never a routine note
+
+
+# Monday 2026-11-30, 18:00 New York: the first session after the Thanksgiving week has closed.
+AFTER_MON_CLOSE = datetime(2026, 11, 30, 23, 0, tzinfo=timezone.utc)
+
+
+def test_a_main_account_restarted_after_the_close_has_no_quiet_session_yet():
+    # 2026-11-30 live: the account epoch began on Nov 27 at 14:42 New York (after the 13:00 early close), and the
+    # alarm still read "10+" because the sessions before the new account were counted.
+    store = Store()
+    store.account_since = "2026-11-27T19:42:34+00:00"
+    rep = quiet_report(store, Cfg(auto_entries=True), False, datetime(2026, 11, 28, 15, 0, tzinfo=timezone.utc))
+    main = {r["id"]: r for r in rep["traders"]}["main"]
+    assert main["quiet_sessions"] == 0 and not main["alert"] and main["counted_from"].startswith("2026-11-27T19:42")
+    assert not any(i.get("lane") == "main" for i in rep["items"])
+    # The first full session it misses still alerts.
+    rep = quiet_report(store, Cfg(auto_entries=True), False, AFTER_MON_CLOSE)
+    main = {r["id"]: r for r in rep["traders"]}["main"]
+    assert main["quiet_sessions"] == 1 and main["alert"]
+
+
+def test_a_main_account_started_before_the_open_counts_that_session():
+    store = Store()
+    store.account_since = "2026-11-30T14:00:00+00:00"  # 09:00 New York, before the open
+    main = {r["id"]: r for r in quiet_report(store, Cfg(auto_entries=True), False, AFTER_MON_CLOSE)["traders"]}["main"]
+    assert main["quiet_sessions"] == 1 and main["alert"]
+
+
+def test_an_unreadable_account_start_counts_every_session():
+    store = Store()
+    store.account_since = "not a time"
+    main = {r["id"]: r for r in quiet_report(store, Cfg(auto_entries=True), False, AFTER_TUE_CLOSE)["traders"]}["main"]
+    assert main["quiet_sessions"] == 10 and main["counted_from"] is None
+
+
+def test_the_small_account_counts_only_sessions_since_it_was_added():
+    # Added on Saturday 2026-11-28: before Monday's close it has had no session at all.
+    rep = quiet_report(Store(), Cfg(), False, datetime(2026, 11, 29, 15, 0, tzinfo=timezone.utc))
+    small = {r["id"]: r for r in rep["traders"]}["small-account-1k"]
+    assert small["quiet_sessions"] == 0 and not small["alert"]
+    small = {r["id"]: r for r in quiet_report(Store(), Cfg(), False, AFTER_TUE_CLOSE)["traders"]}["small-account-1k"]
+    assert small["quiet_sessions"] == 2 and small["alert"]
+
+
+def test_a_new_trader_does_not_shorten_the_platform_wide_streak():
+    store = Store()
+    _open(store, "small-account-1k", datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc))
+    rep = quiet_report(store, Cfg(), False, AFTER_TUE_CLOSE)
+    assert rep["platform_quiet_sessions"] == 1  # Monday had an entry, Tuesday had none anywhere
+    assert [i["kind"] for i in rep["items"]] == ["NO_TRADES_ANYWHERE"]

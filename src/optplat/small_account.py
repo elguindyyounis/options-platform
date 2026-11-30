@@ -20,7 +20,7 @@ It places no orders, uses no broker and changes no risk limit. Anything unknown 
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Optional
 
 from . import shortterm as st_mod
@@ -36,6 +36,7 @@ RISK_PCT = 0.10              # premium per trade, as a share of current equity
 MAX_OPEN_PCT = 0.25          # open premium, as a share of current equity
 MAX_ASK = 1.00               # dollars per share: at most $100 a contract
 DAILY_LOSS_PCT = 0.10        # of the equity the day started with
+FIRST_SESSION = date(2026, 11, 30)  # added 2026-11-28 (#122), a Saturday: the first session it could trade
 
 SMALL = Params(
     LANE, "$1,000 account", "short",

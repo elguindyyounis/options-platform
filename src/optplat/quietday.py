@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Optional
 
-from .market_clock import CLOSE, EARLY_CLOSE, EARLY_CLOSES, HOLIDAYS, NY
+from .market_clock import CLOSE, EARLY_CLOSE, EARLY_CLOSES, HOLIDAYS, NY, OPEN
 from .models import OrderState, Side
 
 LOOKBACK = 10            # sessions looked at; a longer streak reads as "10+"
@@ -56,6 +56,28 @@ def quiet_streak(entry_days: Iterable[Optional[date]], sessions: list[date]) -> 
     return streak
 
 
+def _started_by_open(since: Optional[datetime], session: date) -> bool:
+    """Whether a trader already existed when ``session`` opened. Sessions before it existed cannot be quiet sessions
+    (2026-11-30: a $1,000 account added on a Saturday and a main account restarted after Friday's close both read "10+")."""
+    return since is None or since <= datetime.combine(session, OPEN, tzinfo=NY)
+
+
+def _since(tid: str, store: Any) -> Optional[datetime]:
+    """When a trader started, where that is known: the main account's current epoch, the $1,000 account's first session."""
+    from . import small_account
+
+    if tid == "main":
+        raw = getattr(store, "account_since", None)
+        try:
+            dt = datetime.fromisoformat(raw) if raw else None
+        except (TypeError, ValueError):
+            return None  # unreadable: count every session, as before (never hides a quiet streak)
+        return dt if dt is not None and dt.tzinfo is not None else None
+    if tid == small_account.LANE:
+        return datetime.combine(small_account.FIRST_SESSION, OPEN, tzinfo=NY)
+    return None
+
+
 def _traders(cfg: Any) -> list[tuple[str, str, str, bool]]:
     """(id, label, kind, switched on) for everything that is meant to trade."""
     from . import shortterm, small_account, swing
@@ -81,20 +103,26 @@ def _main_entry_days(store: Any) -> list[Optional[date]]:
 
 def quiet_report(store: Any, cfg: Any, fictional: bool, now: datetime) -> dict[str, Any]:
     sessions = completed_sessions(now)
-    rows = []
+    rows, entries_on = [], []
     for tid, label, kind, on in _traders(cfg):
         if tid == "main":
             days = _main_entry_days(store)
         else:
             days = [_ny_day(t.get("opened_at")) for t in store.lane_trades(tid, fictional, 2000)]
-        streak = quiet_streak(days, sessions)
+        since = _since(tid, store)
+        mine = [s for s in sessions if _started_by_open(since, s)]
+        streak = quiet_streak(days, mine)
         limit = 1 if kind == "short" else DAILY_SIGNAL_QUIET
         last = max((d for d in days if d is not None), default=None)
+        full = streak >= LOOKBACK
         rows.append({"id": tid, "label": label, "kind": kind, "enabled": on, "quiet_sessions": streak,
-                     "quiet_display": f"{LOOKBACK}+" if streak >= LOOKBACK else str(streak), "alert_after": limit,
-                     "last_entry_day": last.isoformat() if last else None, "alert": on and bool(sessions) and streak >= limit})
+                     "quiet_display": f"{LOOKBACK}+" if full else str(streak), "alert_after": limit,
+                     "counted_from": since.isoformat() if since else None,
+                     "last_entry_day": last.isoformat() if last else None, "alert": on and bool(mine) and streak >= limit})
+        if on:
+            entries_on += days
     on_rows = [r for r in rows if r["enabled"]]
-    everywhere = min((r["quiet_sessions"] for r in on_rows), default=0)
+    everywhere = quiet_streak(entries_on, sessions)  # sessions in a row with no entry by anything switched on
     return {"last_session": sessions[0].isoformat() if sessions else None, "traders": rows,
             "platform_quiet_sessions": everywhere if on_rows else None,
             "items": _items(rows, everywhere if on_rows and sessions else 0, sessions[0] if sessions else None),
