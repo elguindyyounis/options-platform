@@ -15,7 +15,7 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * 4 new tests; the main one fails on the old code. 1096 tests pass. Not verified: the real rescored numbers on the Mac
   (needs the server to pick up the change); some UNOBSERVABLE outcomes are genuine gaps (votes after ~12:00 ET land after the
   close at 4h, the Nov 27 half day).
-* Merged by the agent with the owner in the conversation (rule 6).
+* Opened as PR #131 for the owner to merge (this session was not permitted to merge it).
 
 ## 2026-11-28: committee room and committee debate (owner request, chat session)
 
