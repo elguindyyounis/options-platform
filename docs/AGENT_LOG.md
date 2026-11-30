@@ -1498,3 +1498,7 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Checked it bites: with the $1,000 lane's step removed from `OptionLanes.step`, the test fails.
 * Decision (owner delegated): resting stop/target orders at IBKR paper dropped from the critical path; see Ideas.
 * Verified: `python -m pytest -q` 1150 passed. Not verified: real IBKR data (the test uses the demo provider).
+## 2026-12-01 (owner conversation): keep the Mac awake around market hours
+* Why: the $1,000 lane (the go-live goal) and every other lane are simulated in the server's loop; they place no IBKR orders. If the Mac sleeps in the session, nothing enters or exits. Resting stop/target orders at IBKR paper would only protect the IBKR mirror of the main account, so that half of the item is held for the owner.
+* Change: `keepawake.py` (caffeinate hold, renewed each minute, 90 min before open to close, only while the loop runs); started in `__main__` on the managed Mac install; `keep_awake` in the loop status.
+* Verified: `python -m pytest -q` 1149 passed (4 new). Not verified: on macOS (no Mac here); a closed lid still sleeps.

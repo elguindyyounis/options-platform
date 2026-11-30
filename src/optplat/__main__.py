@@ -231,6 +231,11 @@ def main() -> None:
             sys.exit("OPTPLAT_COMMITTEE must be off, shadow or active")
         engine.set_config({"committee_mode": mode})  # saved with the other settings; the dashboard can change it later
     runner = Runner(engine)
+    if sys.platform == "darwin" and os.environ.get("OPTPLAT_MANAGED") == "1" \
+            and os.environ.get("OPTPLAT_KEEP_AWAKE", "1") != "0":
+        from .keepawake import KeepAwake
+        runner.keep_awake = KeepAwake(runner.running)  # owner 2026-11-30: Mac stays awake around market hours
+        runner.keep_awake.start()
     dashboard = f"http://127.0.0.1:{port}"
     print(f"Dashboard: {dashboard}   broker={which}   data={data}", flush=True)
     if data == "demo":
