@@ -37,6 +37,8 @@ class IBKRWithYahooFallback(MarketDataProvider):
         self.fallback_counts: dict[str, int] = {"snapshot": 0, "daily_bars": 0, "intraday_bars": 0}
         self.last_fallback: Optional[dict[str, Any]] = None
         self.last_chain_why: dict[str, str] = {}  # per symbol: why the newest chain did not come from IBKR
+        # The data feed record (owner, 2026-11-30): per (kind, symbol) where the newest data came from and why.
+        self.feed: dict[tuple[str, str], dict[str, Any]] = {}
 
     # ---- the order path: IBKR only, never Yahoo
     def quotes_for(self, contracts: Sequence[OptionContract]) -> list[Quote]:
@@ -57,6 +59,17 @@ class IBKRWithYahooFallback(MarketDataProvider):
                 self._fallback_error = type(exc).__name__
         return self._fallback
 
+    def _record(self, kind: str, symbol: str, source: str, items: int, why: Optional[str] = None) -> None:
+        self.feed[(kind, symbol)] = {"kind": kind, "symbol": symbol, "source": source, "items": items, "why": why,
+                                     "at": self._clock().isoformat()}
+        if len(self.feed) > 2000:
+            for k in sorted(self.feed, key=lambda k: self.feed[k]["at"])[:500]:
+                self.feed.pop(k, None)
+
+    def feed_record(self) -> list[dict[str, Any]]:
+        """Newest first: one row per data kind and symbol, saying IBKR or Yahoo, when, how much, and why."""
+        return sorted(self.feed.values(), key=lambda r: r["at"], reverse=True)
+
     def _note(self, kind: str, symbol: str, why: str) -> None:
         self.fallback_counts[kind] += 1
         self.last_fallback = {"kind": kind, "symbol": symbol, "why": why, "at": self._clock().isoformat()}
@@ -66,6 +79,7 @@ class IBKRWithYahooFallback(MarketDataProvider):
             snap = call(self.primary)
             if snap.rows:
                 self.last_chain_why.pop(symbol, None)
+                self._record("chain", symbol, "ibkr", len(snap.rows))
                 return snap
             why: str = "IBKR returned no usable quotes"
         except Exception as exc:  # noqa: BLE001
@@ -73,11 +87,13 @@ class IBKRWithYahooFallback(MarketDataProvider):
         self.last_chain_why[symbol] = why
         yahoo = self._yahoo()
         if yahoo is None:
+            self._record("chain", symbol, "none", 0, why)
             if snap is not None:
                 return snap
             raise RuntimeError(f"{why}; Yahoo fallback unavailable")
         out = replace(call(yahoo), source=FALLBACK_SOURCE, timestamp_verified=False)
         self._note("snapshot", symbol, why)
+        self._record("chain", symbol, "yahoo", len(out.rows), why)
         return out
 
     def snapshot(self, symbol: str) -> MarketSnapshot:
@@ -91,6 +107,9 @@ class IBKRWithYahooFallback(MarketDataProvider):
             out = dict(self.primary.daily_bars(symbols, months))
         except Exception:  # noqa: BLE001
             out = {}
+        for s in symbols:
+            if out.get(s):
+                self._record("daily_bars", s, "ibkr", len(out[s]))
         missing = [s for s in symbols if not out.get(s)]
         yahoo = self._yahoo() if missing else None
         if yahoo is not None:
@@ -102,12 +121,14 @@ class IBKRWithYahooFallback(MarketDataProvider):
                 if got.get(s):
                     out[s] = got[s]
                     self._note("daily_bars", s, "IBKR had no bars")
+                    self._record("daily_bars", s, "yahoo", len(got[s]), "IBKR had no bars")
         return out
 
     def intraday_bars(self, symbol: str) -> list[Any]:
         try:
             bars = self.primary.intraday_bars(symbol)
             if bars:
+                self._record("intraday_bars", symbol, "ibkr", len(bars))
                 return bars
             why = "IBKR returned no bars"
         except Exception as exc:  # noqa: BLE001
@@ -117,6 +138,7 @@ class IBKRWithYahooFallback(MarketDataProvider):
             return []
         bars = yahoo.intraday_bars(symbol)
         self._note("intraday_bars", symbol, why)
+        self._record("intraday_bars", symbol, "yahoo", len(bars), why)
         return bars
 
     def health(self) -> dict[str, Any]:

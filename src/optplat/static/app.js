@@ -310,6 +310,29 @@
   }
   window.optplatBuildAction = buildAction;
 
+  // Data feed (owner, 2026-11-30): IBKR connection state, then per data kind and symbol: IBKR or Yahoo, when, and why.
+  function renderFeed(feed) {
+    const ago = (iso) => duration(Math.max(0, (Date.now() - Date.parse(iso)) / 1000));
+    const head = $("feed-head"), host = $("feed-table");
+    if (!head || !host) return;
+    if (!feed) { head.textContent = "Data feed record unavailable."; host.replaceChildren(); return; }
+    const c = feed.connection || {};
+    const counts = Object.keys(feed.by_source || {}).map((k) => feed.by_source[k] + " from " + (k === "ibkr" ? "IBKR" : k === "yahoo" ? "Yahoo" : k)).join(", ");
+    const state = c.connected ? "IBKR connected" : "IBKR " + words(c.state || "not connected");
+    const last = c.last_quote_at ? "; last live IBKR quote " + ago(c.last_quote_at) + " ago" : "";
+    const err = !c.connected && c.last_error ? " (" + c.last_error + ")" : "";
+    head.textContent = state + (c.client_id ? " as client " + c.client_id : "") + err + last + (counts ? ". Newest data: " + counts + "." : ".");
+    const kind = { chain: "Option chain", daily_bars: "Daily bars", intraday_bars: "5-min bars" };
+    table(host, [
+      { label: "Data", get: (r) => kind[r.kind] || r.kind },
+      { label: "Symbol", get: (r) => r.symbol },
+      { label: "Source", get: (r) => { const b = el("span", r.source === "ibkr" ? "IBKR" : r.source === "yahoo" ? "Yahoo (fallback)" : "None", "pill " + (r.source === "ibkr" ? "ok" : "warn")); return b; } },
+      { label: "Items", right: true, get: (r) => r.items },
+      { label: "When", get: (r) => ago(r.at) + " ago" },
+      { label: "Why not IBKR", get: (r) => r.why || "" },
+    ], feed.rows || [], "No market data fetched yet", "The record fills as the engine, lanes and scanner fetch data.");
+  }
+
   function renderTrust(status) {
     const reasons = [], cautions = [];
     const rn = status.runner, c = status.last_cycle, dq = Object.entries(status.data_quality.issues);
@@ -2948,6 +2971,7 @@
       api("/api/not-taken").then(renderNotTaken).catch(() => renderNotTaken(null));
       api("/api/next-session").then(renderNextDesk).catch(() => renderNextDesk(null));
       api("/api/exposure").then(renderExposure).catch(() => renderExposure(null));
+      api("/api/data-feed").then(renderFeed).catch(() => renderFeed(null));
       S.connected = true; S.core = { status, report };
       checkForNewBuild(health.build_id);
       if (allTrades) S.trades = allTrades;

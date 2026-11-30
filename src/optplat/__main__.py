@@ -148,7 +148,11 @@ def main() -> None:
         provider = YahooDataProvider()
     elif data == "ibkr":
         from .ibkr_data import IBKRDataProvider
-        provider = IBKRDataProvider()
+        from .ibkr_feed import OwnIBKRFeed
+
+        # Owner decision 2026-11-30: the platform's own read-only IBKR connection (client 72), never the Alerter's.
+        provider = IBKRDataProvider(transport=OwnIBKRFeed())
+        provider.name = "ibkr-platform-research-only"
         if os.environ.get("OPTPLAT_DATA_FALLBACK", "yahoo") == "yahoo":
             # Owner decision 2026-11-27: Yahoo only where IBKR has no research data; never for order quotes.
             from .fallback_data import IBKRWithYahooFallback
