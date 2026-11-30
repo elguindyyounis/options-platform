@@ -1,4 +1,5 @@
 import math
+from pathlib import Path
 from datetime import date, timedelta
 
 from helpers import NOW
@@ -211,3 +212,53 @@ def test_age_hours_helper_never_guesses():
     assert _age_hours(None, now) is None
     assert _age_hours("2026-11-16T12:00:00", now) is None  # naive time: unknown, not assumed
     assert _age_hours("2026-11-17T12:00:00+00:00", now) is None  # future: unknown
+
+
+
+# ---- movement floor (owner decision 2026-12-01, after the TLT call) ----------------------------------------------
+
+def _closes(daily_pct: float, n: int = 60, start: float = 100.0) -> list[float]:
+    """An uptrend that zig-zags: +2x then -x, so the trend holds and the daily moves are about `daily_pct`."""
+    out, px = [], start
+    for i in range(n):
+        px *= 1 + (2 * daily_pct if i % 2 == 0 else -daily_pct) / 100
+        out.append(px)
+    return out
+
+
+def test_yearly_move_is_annualized_daily_stdev_and_unknown_when_short():
+    from optplat.strategy import yearly_move_pct
+    assert yearly_move_pct([100.0] * 10) is None
+    assert yearly_move_pct([100.0] * 21) == 0.0
+    assert yearly_move_pct([100.0] * 20 + [float("nan")]) is None
+    calm, wild = yearly_move_pct(_closes(0.5)), yearly_move_pct(_closes(3.0))
+    assert calm is not None and wild is not None and calm < 30 < wild
+
+
+def test_movement_floor_skips_a_calm_name_says_why_and_leaves_the_inner_rule_alone():
+    import pytest
+    from optplat.strategy import MovementFloor
+    inner = LiquidTrendStrategy()
+    s = MovementFloor(inner, 30)
+    assert s.name == "liquid-trend" and s.version == "0.1.0+move30" and inner.version == "0.1.0"
+    for pct, expect in ((0.5, 0), (3.0, 1)):
+        closes = _closes(pct)
+        sn = snap(closes, [row(round(closes[-1]), Right.CALL)])
+        assert len(inner.propose(sn, NOW)) == 1  # the wrapped rule on its own takes both
+        got = s.propose(sn, NOW)
+        assert len(got) == expect
+        if expect:
+            assert got[0].rationale["yearly_move_pct"] > 30 and got[0].rationale["strategy"].endswith("+move30")
+        else:
+            why = s.explain_no_proposal(sn, NOW)
+            assert why.startswith("Moves too little") and "30% a year" in why
+    assert "Too few daily closes" in s.moves_too_little([100.0] * 5)  # unknown means no trade
+    assert s.explain_no_proposal(snap(_closes(3.0), []), NOW) == inner.explain_no_proposal(snap(_closes(3.0), []), NOW)
+    for bad in (0, -1, 301, float("nan")):
+        with pytest.raises(ValueError):
+            MovementFloor(inner, bad)
+
+
+def test_the_options_account_uses_the_movement_floor():
+    src = (Path(__file__).resolve().parents[1] / "src" / "optplat" / "__main__.py").read_text()
+    assert "MAIN_MIN_YEARLY_MOVE_PCT = 30.0" in src and "MovementFloor(LiquidTrendStrategy(" in src

@@ -29,7 +29,11 @@ from .store import Store
 MAIN_MAX_SPREAD_PCT = 25.0
 MAIN_MIN_DTE = 21
 MAIN_MAX_DTE = 200
-from .strategy import FlowFollowStrategy, LiquidTrendStrategy
+# Owner decision 2026-12-01 (after the TLT call: "options that will only move the account forward are things that are
+# actually volatile"): the options account skips names whose last 20 days moved less than this, annualized
+# (30% a year is about 1.9% on a typical day). A preference about what to trade, not a measured edge.
+MAIN_MIN_YEARLY_MOVE_PCT = 30.0
+from .strategy import FlowFollowStrategy, LiquidTrendStrategy, MovementFloor
 
 
 _FRAGMENT_SAFE_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,200}")
@@ -202,8 +206,9 @@ def main() -> None:
     strategies = {
         # Owner decision 2026-11-27 ("loosen the expiry window and spread limit to test today"): wider than the
         # class defaults (30-120 days, 10% spread). Remove to go back.
-        "liquid-trend": lambda: LiquidTrendStrategy(min_dte=MAIN_MIN_DTE, max_dte=MAIN_MAX_DTE,
-                                                    max_spread_pct=MAIN_MAX_SPREAD_PCT),
+        "liquid-trend": lambda: MovementFloor(LiquidTrendStrategy(min_dte=MAIN_MIN_DTE, max_dte=MAIN_MAX_DTE,
+                                                                  max_spread_pct=MAIN_MAX_SPREAD_PCT),
+                                              MAIN_MIN_YEARLY_MOVE_PCT),
         "flow-otm": lambda: FlowFollowStrategy(mode="flagged"),
         "flow-near": lambda: FlowFollowStrategy(mode="nearer"),
     }

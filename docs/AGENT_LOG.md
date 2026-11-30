@@ -1485,3 +1485,12 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * `IBKRDataProvider` takes per-transport request tiers; `OwnIBKRFeed` declares trade 50 / lanes 40 / research 24 per 10 minutes (was 27/21/12, sized for the Alerter's shared 30). The feed still paces IBKR historical requests at 55 per 10 minutes itself. Needed for the owner's larger main-account watchlist without starving the lanes.
 * Owner decision 2026-11-30 (in conversation): mirror more lanes to IBKR paper and trade more on the main account. Not done here, see the agent board: mirroring short-term and challenge lanes conflicts with the risk policy every IBKR order must pass (min 7 DTE, 1% position, 15% spread), which an agent may not loosen.
 * Verified: `python -m pytest -q` 1144 passed (8 new). Not verified: live Yahoo open interest on the Mac (checked after deploy).
+
+
+## 2026-12-01 (Claude, owner conversation): movement floor for the options account; decider label
+
+* Owner, after the options account bought a TLT Feb-2027 81 call: the account should trade names that actually move. TLT was picked because every volatile name on the watchlist was "too expensive for the size cap" ($348 on $1,000) and nothing checked how much a name moves.
+* `strategy.MovementFloor` wraps the main liquid-trend rule (`__main__.MAIN_MIN_YEARLY_MOVE_PCT = 30`): a name whose last 20 daily returns annualize below 30% (about 1.9% a typical day) gets no proposal, and the Desk chip says "Moves too little ...". Unknown means no trade. A wrapper so `LiquidTrendStrategy`, the frozen baseline fingerprint and the shadow book's extra rule are unchanged. Journal lines say `liquid-trend:0.1.0+move30`. Not a risk limit and not an edge; a preference about what to trade. Checked on TradingView closes 2026-11-30: TLT 11.8% (out), SPY 32%, GLD 33%, QQQ 48%, BABA 55%, NVDA 128% (in).
+* Desk Activity: kind DECIDER (D1, shadow) read "Committee would reject" and counted as blocked. On TLT the committee voted enter (0.89) while D1 said reject (0.25), so a trade looked like it went through against the committee. Now "Test decider would reject (shadow test, no effect on orders)", grouped as an opinion.
+* Expect fewer entries: most names that pass the floor cost more than the size cap. Debit spreads are the planned fix (backlog).
+* Verified: `python -m pytest -q` 1147 passed (4 new). Not verified: the Desk after deploy. Merged on the owner's standing instruction.

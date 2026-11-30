@@ -48,6 +48,13 @@ Own data the owner provides stays out of commits and logs, and results are label
 
 ## Next up
 
+* **Debit spreads for the options account (owner, 2026-12-01).** With the movement floor (below) most volatile names
+  are "too expensive for the size cap" on $1,000, so the account may sit idle. A one-strike-wide debit spread costs a
+  fraction of the call. Build order: a simulated spread lane first (needs the multi-leg position model noted under the
+  capital plan), then an IBKR paper combo order only after the owner approves the order-path change (hard rule 1).
+* **Lane thesis and review loop (owner, 2026-12-01).** Every lane states what it bets on, why it should work, and what
+  would prove it wrong; a scheduled review explains which lanes win or lose and proposes the next pre-registered change.
+
 * **Flow lane coverage (found 2026-11-30, display first).** Half of the Nov 27 sightings (20 of 40) have an UNCLEAR side, and the lane needs BUY or SELL plus rising open interest, so those can never qualify. Show on the Lanes page how many sightings reach each step (sighted, side known, open interest rose, extreme, entered) so a quiet flow lane is explained, not guessed. Changing the qualifying rule needs a new lane id (FL1).
 
 0000000. **Capital plan lanes (owner, 2026-11-28).** Plan: https://claude.ai/artifact/GnYyVRc5TaVxJDTY3bvYjp. Lane 1, the
@@ -150,6 +157,11 @@ Existing items, in order:
 * Multi-leg support is deliberately out of scope until single-leg paper results are understood.
 
 ## Done
+
+* **Movement floor on the options account + decider label (2026-12-01).** The options account bought a TLT call
+  (bond ETF, about 0.7% a day) because it was the only name that fit the $348 size cap. `MovementFloor` now skips
+  names whose last 20 days moved less than 30% a year (about 1.9% a day). The Desk no longer shows the shadow test
+  decider as "Committee would reject".
 
 * **No-trade alarm counts only sessions a trader existed for** (errorfix 2026-11-30): the main account (new epoch after the Nov 27 close) and the $1,000 account (added Nov 28) read "10+ sessions quiet" with no session behind them. `quietday` now starts the main account's count at its epoch and the $1,000 account's at its first session; the platform-wide streak is sessions with no entry by anything switched on.
 * **Open question (owner/agent):** `shortterm-options-base` has 0 trades ever while `frozen-baseline-options`, with identical settings, made 13 since Nov 23. Base runs first in each pass; suspected: IBKR's per-contract verification refusing the first request for a contract and accepting later ones. Unconfirmed: lane skips are kept for the last check only. Next step: keep each lane's skip reasons per session.
