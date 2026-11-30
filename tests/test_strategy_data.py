@@ -261,4 +261,34 @@ def test_movement_floor_skips_a_calm_name_says_why_and_leaves_the_inner_rule_alo
 
 def test_the_options_account_uses_the_movement_floor():
     src = (Path(__file__).resolve().parents[1] / "src" / "optplat" / "__main__.py").read_text()
-    assert "MAIN_MIN_YEARLY_MOVE_PCT = 30.0" in src and "MovementFloor(LiquidTrendStrategy(" in src
+    assert "MAIN_MIN_YEARLY_MOVE_PCT = 30.0" in src and "MovementFloor(TrendStrengthGate(" in src
+
+
+def test_trend_strength_matches_tra_and_refuses_a_range():
+    from optplat.strategy import TrendStrengthGate, trend_strength
+    tlt = [81.84, 81.73, 81.11, 81.76, 81.93, 81.92, 81.96, 80.88, 80.92, 79.72, 79.38, 79.38, 79.55, 80.22, 80.35,
+           81.45, 81.69, 81.49, 82.24, 81.27, 81.105]  # TLT daily closes to 2026-11-30 (TradingView)
+    assert round(trend_strength(tlt), 2) == -0.38
+    assert trend_strength([1.0] * 5) is None and trend_strength([100.0] * 21) == 0.0
+    steady = [100.0 + i for i in range(60)]
+    assert round(trend_strength(steady), 2) == round(20 ** 0.5, 2)  # a straight line is as strong as it gets
+
+    inner = LiquidTrendStrategy()
+    g = TrendStrengthGate(inner, 1.0)
+    assert g.version == "0.1.0+trend1" and g.name == "liquid-trend"
+    choppy = [100.0 + i * 0.3 + (3 if i % 2 else -3) for i in range(60)]  # 20/50-day order says up, path is a range
+    sn = snap(choppy, [row(round(choppy[-1]), Right.CALL)])
+    assert len(inner.propose(sn, NOW)) == 1 and g.propose(sn, NOW) == []
+    assert "range" in g.explain_no_proposal(sn, NOW) and "no trend trade" in g.explain_no_proposal(sn, NOW)
+    sn2 = snap(steady, [row(round(steady[-1]), Right.CALL)])
+    got = g.propose(sn2, NOW)
+    assert len(got) == 1 and got[0].rationale["trend_strength_20d"] > 1 and got[0].rationale["strategy"].endswith("+trend1")
+    import pytest
+    for bad in (0, -1, 6, float("nan")):
+        with pytest.raises(ValueError):
+            TrendStrengthGate(inner, bad)
+
+
+def test_options_account_stacks_both_checks():
+    src = (Path(__file__).resolve().parents[1] / "src" / "optplat" / "__main__.py").read_text()
+    assert "MovementFloor(TrendStrengthGate(LiquidTrendStrategy(" in src and "MAIN_MIN_TREND_STRENGTH = 1.0" in src

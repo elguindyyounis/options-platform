@@ -161,7 +161,7 @@ Existing items, in order:
 * **Movement floor on the options account + decider label (2026-12-01).** The options account bought a TLT call
   (bond ETF, about 0.7% a day) because it was the only name that fit the $348 size cap. `MovementFloor` now skips
   names whose last 20 days moved less than 30% a year (about 1.9% a day). The Desk no longer shows the shadow test
-  decider as "Committee would reject".
+  decider as "Committee would reject". `TrendStrengthGate` refuses trend trades in a 20-day range (TRA's measure).
 
 * **No-trade alarm counts only sessions a trader existed for** (errorfix 2026-11-30): the main account (new epoch after the Nov 27 close) and the $1,000 account (added Nov 28) read "10+ sessions quiet" with no session behind them. `quietday` now starts the main account's count at its epoch and the $1,000 account's at its first session; the platform-wide streak is sessions with no entry by anything switched on.
 * **Open question (owner/agent):** `shortterm-options-base` has 0 trades ever while `frozen-baseline-options`, with identical settings, made 13 since Nov 23. Base runs first in each pass; suspected: IBKR's per-contract verification refusing the first request for a contract and accepting later ones. Unconfirmed: lane skips are kept for the last check only. Next step: keep each lane's skip reasons per session.
