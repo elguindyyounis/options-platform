@@ -10,6 +10,7 @@ from optplat.closed_trades import closed_trade_pnl, split_half_check, summarize_
 from optplat.models import Order, OrderState, Side
 from optplat.orders import OrderManager
 from optplat.store import Store
+from optplat.fees import BUY, SELL, option_fees, round_trip_option
 
 
 def sell(i, fill, basis, qty=1, state=OrderState.FILLED):
@@ -27,13 +28,18 @@ def test_no_trades_has_no_fabricated_win_rate():
 
 
 def test_pnl_uses_multiplier_and_ignores_unfilled_or_unpriced():
-    assert closed_trade_pnl(sell(1, 3.0, 2.0, qty=2)) == pytest.approx(200.0)
+    assert closed_trade_pnl(sell(1, 3.0, 2.0, qty=2)) == pytest.approx(200.0 - round_trip_option(2, 2.0, 3.0))  # net of fees
     assert closed_trade_pnl(sell(1, 3.0, 2.0, state=OrderState.CANCELLED)) is None
     assert closed_trade_pnl(sell(1, 3.0, None)) is None
     buy = Order.new(make_intent("buy-key-00001"), NOW)
     assert closed_trade_pnl(buy) is None
     s = summarize_closed_trades([sell(1, 3.0, None), buy])
     assert s["closed_trades"] == 0 and s["unpriced_exits"] == 1
+
+
+def net(fill, basis, qty=1):
+    """One closed trade's P&L after IBKR fees on both sides (fees.py)."""
+    return (fill - basis) * qty * 100 - round_trip_option(qty, basis, fill)
 
 
 def test_small_sample_is_not_called_a_result():
@@ -46,11 +52,12 @@ def test_small_sample_is_not_called_a_result():
 def test_concentration_and_drawdown():
     orders = [sell(1, 12.0, 2.0), sell(2, 1.0, 2.0), sell(3, 1.0, 2.0)]  # +1000, -100, -100
     s = summarize_closed_trades(orders, starting_equity=10_000)
-    assert s["realized_pnl_usd"] == 800.0
-    assert s["pnl_without_best_trade_usd"] == -200.0
+    assert s["realized_pnl_usd"] == round(net(12.0, 2.0) + 2 * net(1.0, 2.0), 2)
+    assert s["pnl_without_best_trade_usd"] == round(2 * net(1.0, 2.0), 2)
     assert s["best_trade_share_of_gross_wins_pct"] == 100.0
-    assert s["profit_factor"] == 5.0
-    assert s["closed_trade_max_drawdown_pct"] == pytest.approx(200 / 11000 * 100, abs=0.001)
+    assert s["profit_factor"] == round(net(12.0, 2.0) / (-2 * net(1.0, 2.0)), 3)
+    peak = 10_000 + net(12.0, 2.0)
+    assert s["closed_trade_max_drawdown_pct"] == pytest.approx(-2 * net(1.0, 2.0) / peak * 100, abs=0.001)
 
 
 def test_order_of_input_does_not_change_drawdown():
@@ -139,11 +146,11 @@ def test_split_half_uses_time_order_in_summary():
 
 
 # ---- fill-model label (challenge 7) ----
-def test_results_endpoint_names_the_fill_model_and_says_fees_are_not_modeled():
+def test_results_endpoint_names_the_fill_model_and_says_fees_are_modeled():
     c = TestClient(create_app(OrderManager(SimBroker(slippage_pct=0.5), Store(":memory:")), "t" * 24))
     fm = c.get("/api/results", headers={"X-API-Token": "t" * 24}).json()["fill_model"]
     assert fm["buys"] == "ask plus slippage" and fm["sells"] == "bid minus slippage"
-    assert fm["slippage_pct"] == 0.5 and fm["commissions_modeled"] is False
+    assert fm["slippage_pct"] == 0.5 and fm["commissions_modeled"] is True
 
 
 def test_unknown_broker_fill_model_is_reported_unknown_not_conservative():
@@ -156,13 +163,14 @@ def test_unknown_broker_fill_model_is_reported_unknown_not_conservative():
 def test_cumulative_curve_and_losing_streak_follow_time_order():
     orders = [sell(3, 2.0, 3.0), sell(1, 3.0, 2.0), sell(2, 2.0, 3.0), sell(4, 2.0, 3.0)]  # +100,-100,-100,-100 by time
     s = summarize_closed_trades(orders)
-    assert s["cumulative_pnl_recent_usd"] == [100.0, 0.0, -100.0, -200.0]
+    w, l = net(3.0, 2.0), net(2.0, 3.0)
+    assert s["cumulative_pnl_recent_usd"] == [round(w, 2), round(w + l, 2), round(w + 2 * l, 2), round(w + 3 * l, 2)]
     assert s["longest_losing_streak"] == 3 and s["cumulative_pnl_points_total"] == 4
 
 
 def test_curve_is_capped_and_empty_has_no_streak():
     s = summarize_closed_trades([sell(i, 3.0, 2.0) for i in range(30)])
-    assert len(s["cumulative_pnl_recent_usd"]) == 20 and s["cumulative_pnl_recent_usd"][-1] == 3000.0
+    assert len(s["cumulative_pnl_recent_usd"]) == 20 and s["cumulative_pnl_recent_usd"][-1] == round(30 * net(3.0, 2.0), 2)
     assert s["longest_losing_streak"] == 0
     e = summarize_closed_trades([])
     assert e["longest_losing_streak"] is None and e["cumulative_pnl_recent_usd"] == []
@@ -172,8 +180,8 @@ def test_promotion_is_never_recommended_and_lists_missing_evidence():
     from optplat.closed_trades import promotion_readiness
     few = promotion_readiness(5)
     assert few["promotion_recommended"] is False and few["evidence_missing"][0].startswith("Enough closed trades (5 of 30)")
-    many = promotion_readiness(500)  # a big sample still lacks holdout, baseline, fees and real fills
-    assert many["promotion_recommended"] is False and len(many["evidence_missing"]) == 4
+    many = promotion_readiness(500)  # a big sample still lacks holdout, baseline and real fills (fees are modeled since 2026-11-30)
+    assert many["promotion_recommended"] is False and len(many["evidence_missing"]) == 3
     assert not any(m.startswith("Enough closed trades") for m in many["evidence_missing"])
 
 
@@ -187,7 +195,7 @@ def test_results_endpoint_and_dashboard_show_promotion_block():
 
 def test_breakeven_fee_per_contract_is_derived_not_assumed():
     s = summarize_closed_trades([sell(1, 3.0, 2.0), sell(2, 3.0, 2.0)])  # +100 each, one contract each
-    assert s["contracts_closed"] == 2 and s["breakeven_fee_per_contract_usd"] == 100.0 and s["breakeven_fee_per_contract_usd"] == round(s["realized_pnl_usd"] / s["contracts_closed"], 4)
+    assert s["contracts_closed"] == 2 and s["breakeven_fee_per_contract_usd"] == round(net(3.0, 2.0), 4) and s["breakeven_fee_per_contract_usd"] == round(s["realized_pnl_usd"] / s["contracts_closed"], 4)
     assert summarize_closed_trades([sell(1, 2.0, 3.0)])["breakeven_fee_per_contract_usd"] is None  # a loss has no headroom
     assert summarize_closed_trades([])["breakeven_fee_per_contract_usd"] is None
     js = open("src/optplat/static/app.js").read()

@@ -27,6 +27,7 @@ from . import shortterm as st_mod
 from . import swing as sw_mod
 from .dataquality import check_snapshot
 from .diagnostics import describe_exc
+from . import fees as fee_mod
 from .events import ETFS, EventCalendar
 from .market_clock import NY
 from .marketdata import ChainRow, MarketDataProvider, MarketSnapshot
@@ -37,7 +38,7 @@ from .shortterm import lane_report
 from .store import Store
 
 MULTIPLIER = 100
-FEE_PER_CONTRACT = 0.65          # each way, per contract
+FEE_PER_CONTRACT = 0.65          # old flat commission; only read for trades stored before fees.py (2026-11-30)
 RUN_EVERY = {"short": timedelta(seconds=120), "swing": timedelta(minutes=60), "flow": timedelta(minutes=30)}
 MAX_ENTRIES_PER_STEP = 3
 MAX_CHAIN_READS_PER_STEP = 8
@@ -196,6 +197,12 @@ def swing_signal(r: dict[str, Any], p: Params) -> Optional[str]:
     return None
 
 
+def _fee_fields(qty: int, ask: float, bid: float) -> dict[str, Any]:
+    """Entry fees, plus a per-contract estimate of the exit's fees at today's bid (used to mark open trades)."""
+    return {"fees_open": fee_mod.option_fees(qty, ask, fee_mod.BUY), "fee_model": fee_mod.SOURCE,
+            "fee_per_contract": round(fee_mod.option_fees(qty, bid, fee_mod.SELL) / qty, 4) if qty > 0 else 0.0}
+
+
 def rules_text(p: Params) -> list[str]:
     ways = "calls and puts" if p.both_ways else "calls only"
     stack = {"none": "Never adds to a name it already holds.", "winners": f"May hold up to {p.max_per_name} positions in a name, adding only while the earlier ones are winning.",
@@ -203,7 +210,7 @@ def rules_text(p: Params) -> list[str]:
     rows = [p.why,
             f"Buys {ways}, one contract per name, {p.dte_min} to {p.dte_max} days to expiry, aimed {p.otm_pct:g}% out of the money, spread at most {p.max_spread_pct:g}%, "
             f"open interest at least {p.min_oi}, at most ${p.budget_usd:,.0f} of premium risked per trade.",
-            f"Filled at the ask, closed at the bid, ${FEE_PER_CONTRACT} per contract each way. Stop at {p.stop_pct:g}% of the premium, target at {p.target_pct:g}%."]
+            f"Filled at the ask, closed at the bid, with IBKR Pro commission and regulatory fees on both sides (at least $1 an order). Stop at {p.stop_pct:g}% of the premium, target at {p.target_pct:g}%."]
     rows.append(stack)
     if p.kind == "short":
         rows.append(f"Entries {st_mod.ENTRY_FROM:%H:%M} to {st_mod.ENTRY_UNTIL:%H:%M} New York time, flat by {st_mod.FLAT_BY:%H:%M}, also closed when the underlying closes back through VWAP.")
@@ -369,7 +376,7 @@ class OptionLane:
             bid = q.bid
             info = {**info, "bid": q.bid, "ask": q.ask, "quote_verified": True, "verified_quote_at": q.as_of.isoformat(),
                     "spread_pct": round((q.ask - q.bid) / q.ask * 100, 2) if q.ask > 0 else None}
-        fees = round(t["quantity"] * FEE_PER_CONTRACT, 2)
+        fees = fee_mod.option_fees(t["quantity"], bid, fee_mod.SELL)
         info = {**info, "fees_close": fees}
         info["postmortem"] = post_mortem(t, bid, reason, now, info)
         if self.store.lane_close(t["id"], now, bid, reason, info):
@@ -425,7 +432,7 @@ class OptionLane:
                    "expiry": c.expiry.isoformat(), "dte": (c.expiry - now.date()).days, "bid": row.bid, "ask": row.ask,
                    "spread_pct": round((row.ask - row.bid) / row.ask * 100, 2), "iv": row.iv, "open_interest": row.open_interest,
                    "volume": row.volume, "underlying_price": signal.get("close") or chk.snapshot.underlying, "chain_underlying": chk.snapshot.underlying,
-                   "multiplier": MULTIPLIER, "fee_per_contract": FEE_PER_CONTRACT, "fees_open": round(qty * FEE_PER_CONTRACT, 2),
+                   "multiplier": MULTIPLIER, **_fee_fields(qty, row.ask, row.bid),
                    "stop_pct": p.stop_pct, "target_pct": p.target_pct, "max_hold_bars": p.max_hold_bars, "sector": SECTOR_OF.get(sym),
                    "signal": signal, "earnings_state": "n/a", "budget_usd": round(budget), "stack_index": len(mine),
                    "stacked_on": [t["id"] for t in mine],
@@ -437,7 +444,7 @@ class OptionLane:
             return None
         if new_qty != qty:
             qty = new_qty
-            payload.update({"fees_open": round(qty * FEE_PER_CONTRACT, 2), "size_vs_volume_pct": round(qty / row.volume * 100, 1) if row.volume else None,
+            payload.update({**_fee_fields(qty, row.ask, row.bid), "size_vs_volume_pct": round(qty / row.volume * 100, 1) if row.volume else None,
                             "size_vs_oi_pct": round(qty / row.open_interest * 100, 1) if row.open_interest else None})
         tid = self.store.lane_open(p.lane, sym, now, row.ask, qty, self.provider.fictional, payload)
         out["opened"].append({"symbol": sym, "contract": payload["contract"], "right": right, "stack_index": len(mine)})

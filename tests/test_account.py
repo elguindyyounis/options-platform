@@ -10,6 +10,7 @@ from optplat.broker.sim import SimBroker
 from optplat.models import Order, OrderState
 from optplat.risk import RiskPolicy
 from optplat.store import Store
+from optplat.fees import BUY, SELL, option_fees, round_trip_option
 
 
 def test_defaults_change_nothing():
@@ -62,7 +63,7 @@ def test_a_new_size_starts_a_clean_account_and_keeps_the_old_history():
     _filled(store, "new-1", NOW + timedelta(minutes=5), price=3.0)
     broker = SimBroker(starting_cash=1000.0)
     out = broker.restore(store.list_orders(limit=1_000_000))
-    assert out["orders_replayed"] == 1 and out["open_positions"] == 1 and out["cash"] == round(1000.0 - 3.0 * 100, 2)
+    assert out["orders_replayed"] == 1 and out["open_positions"] == 1 and out["cash"] == round(1000.0 - 3.0 * 100 - option_fees(1, 3.0, BUY), 2)
     # restarting with the same size keeps the same start, and nothing is logged twice
     store.account_since = None
     again = acct.start_account(store, 1000.0, NOW + timedelta(days=1))

@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional, Sequence
 from .market_clock import NY
 from .marketdata import IntradayBar, MarketDataProvider
 from .models import utcnow
+from . import fees as fee_mod
 from .store import Store
 
 LANE = "shortterm-ema9-vwap"
@@ -151,7 +152,8 @@ class ShortTermLane:
                 why = exit_reason(held["entry_price"], r if fresh else None, now, datetime.fromisoformat(held["opened_at"]))
                 if why and r is not None and (fresh or why in ("flat_by_close", "carried_over")):
                     px = round(r["close"] * (1 - SLIPPAGE_PCT / 100), 4)
-                    if self.store.lane_close(held["id"], now, px, why, {"vwap": round(r["vwap"], 4), "ema": round(r["ema"], 4), "bar": r["bar_ts"].isoformat()}):
+                    if self.store.lane_close(held["id"], now, px, why, {"vwap": round(r["vwap"], 4), "ema": round(r["ema"], 4), "bar": r["bar_ts"].isoformat(),
+                                                                       "fees_close": fee_mod.share_fees(held["quantity"], px, fee_mod.SELL)}):
                         out["closed"].append({"symbol": sym, "reason": why})
                         open_by_symbol.pop(sym, None)
                 continue
@@ -169,7 +171,8 @@ class ShortTermLane:
                 continue
             tid = self.store.lane_open(LANE, sym, now, px, qty, fict, {
                 "bar": r["bar_ts"].isoformat(), "close": round(r["close"], 4), "ema": round(r["ema"], 4), "vwap": round(r["vwap"], 4),
-                "prev_ema": round(r["prev_ema"], 4), "prev_vwap": round(r["prev_vwap"], 4), "bars": r["bars"]})
+                "prev_ema": round(r["prev_ema"], 4), "prev_vwap": round(r["prev_vwap"], 4), "bars": r["bars"],
+                "fees_open": fee_mod.share_fees(qty, px, fee_mod.BUY), "fee_model": fee_mod.SOURCE})
             open_by_symbol[sym] = {"id": tid}
             out["opened"].append({"symbol": sym})
         return out
