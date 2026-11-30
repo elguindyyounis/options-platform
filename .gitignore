@@ -9,3 +9,10 @@ __pycache__/
 .env
 .env.*
 !.env.example
+# local files that must never reach this public repo (2026-11-30)
+*.zip
+*.patch
+pattern_research/
+_to_delete/
+.DS_Store
+*_preview.html

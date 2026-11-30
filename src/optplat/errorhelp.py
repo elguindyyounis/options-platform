@@ -132,11 +132,13 @@ def explain_cycle(errors: Iterable[str], previous: Optional[Iterable[Mapping[str
 
 
 def error_report(last_cycle: Optional[Mapping[str, Any]], lane_results: Iterable[tuple[str, str, Optional[Mapping[str, Any]]]],
-                 mirror: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+                 mirror: Optional[Mapping[str, Any]] = None,
+                 quiet: Optional[Iterable[Mapping[str, Any]]] = None) -> dict[str, Any]:
     """Everything that went wrong recently, explained, for the dashboard and the scheduled error check.
 
     ``lane_results`` is (lane, label, stored last result). Lanes run on their own cadence, so their errors carry no
-    cycles-in-a-row count. ``mirror`` is the IBKR paper mirror's last state from /api/health, if any."""
+    cycles-in-a-row count. ``mirror`` is the IBKR paper mirror's last state from /api/health, if any. ``quiet`` is the
+    items from quietday.quiet_report: sessions that passed without a trade."""
     c = last_cycle or {}
     cycle_items = c.get("error_help")
     if not isinstance(cycle_items, list):  # a report stored before this existed
@@ -156,6 +158,7 @@ def error_report(last_cycle: Optional[Mapping[str, Any]], lane_results: Iterable
                       "fix": "Check that TWS is running on paper port 7497. The simulated order is unaffected; "
                              "if it keeps failing the error check will investigate.",
                       "code": None, "repeats": None, "alert": True, "at": mirror.get("at")})
+    other += [dict(q) for q in (quiet or [])]
     items = list(cycle_items) + [i for lane in lanes for i in lane["items"]] + other
     return {"cycle": {"started_at": c.get("started_at"), "items": cycle_items}, "lanes": lanes, "other": other,
             "alerts": sum(1 for i in items if i.get("alert")),

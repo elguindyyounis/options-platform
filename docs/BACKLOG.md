@@ -149,6 +149,8 @@ Existing items, in order:
 
 ## Done
 
+* **No-trade alarm** (owner 2026-11-30): `quietday.py`, `GET /api/quiet`, NO_TRADES / NO_TRADES_ANYWHERE items on `/api/errors` and as ACTION lines on the Desk. Short-term lanes and the main account alert after 1 quiet session, swing and flow after 3.
+
 * 2026-11-29: display-only "effective positions" (challenge 11): `/api/exposure` counts open option trades as independent bets, merging the alerter's SPY/QQQ/IWM and growth/tech baskets by direction; Desk exposure line says so when baskets are shared. No limit added (a basket cap needs the owner).
 
 * 2026-11-28 (owner request): the $1,000 account lane (`small_account.py`, lane `small-account-1k`): the aggressive
