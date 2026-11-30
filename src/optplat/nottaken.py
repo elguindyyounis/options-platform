@@ -20,10 +20,11 @@ REASONS = {
 }
 
 
-def not_taken(store: Any, now: datetime, *, fictional: bool, hours: int = 24) -> dict[str, Any]:
+def not_taken(store: Any, now: datetime, *, fictional: bool, hours: int = 24, max_items: int = 8) -> dict[str, Any]:
     since = now - timedelta(hours=hours)
     counts: dict[str, int] = {}
     latest = None
+    items: list[dict[str, Any]] = []
     for d in store.list_decisions(kind="ENTRY", include_fictional=bool(fictional), limit=100_000):
         if d["disposition"] not in REASONS or bool(d["fictional"]) != bool(fictional):
             continue
@@ -31,6 +32,9 @@ def not_taken(store: Any, now: datetime, *, fictional: bool, hours: int = 24) ->
             continue
         counts[d["disposition"]] = counts.get(d["disposition"], 0) + 1
         latest = latest or d["ts"]  # newest first
+        if len(items) < max_items:  # UX-13: which ones, by name (newest first)
+            items.append({"ts": d["ts"], "symbol": d["symbol"], "contract": d.get("contract"),
+                          "disposition": d["disposition"], "reason": REASONS[d["disposition"]]})
     reasons = [{"disposition": k, "reason": REASONS[k], "count": counts[k]} for k in sorted(counts, key=lambda k: -counts[k])]
-    return {"hours": hours, "total": sum(counts.values()), "reasons": reasons, "latest": latest,
+    return {"hours": hours, "total": sum(counts.values()), "reasons": reasons, "latest": latest, "items": items,
             "lower_bound": True, "fictional": bool(fictional)}

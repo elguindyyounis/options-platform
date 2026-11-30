@@ -202,3 +202,15 @@ These are challenges raised by reading the alerter. None is proven.
 ## Addendum 2026-11-29: `entry_quality.py` baskets (alerter at `4e207c1`, unchanged)
 
 The alerter blocks a fourth same-direction position in SPY/QQQ/IWM (cap 3) and a fifth in a ten-name growth/tech basket (cap 4), and says plainly these are heuristics, not measured correlations. The platform has no such cap (needs the owner); it now only displays the number of independent bets (`exposure.effective_positions`) using the same two baskets.
+
+
+## Addendum 2026-11-30: `agent_paper_policy.py` (alerter at `4e207c1`, unchanged)
+
+* Risk for each automatic paper lane is a fixed owner-approved envelope until there are 30 closed real-source outcomes on 12 distinct entry days. Then the
+  last 10 outcomes (on at least 4 days) act as a chronological holdout: if the train or later mean premium return is not positive, size per idea is cut to 65% and total
+  premium to 80%. It never raises risk because a goal is behind pace (`goal_affects_size: False`), and `calibrated_probability` is always `None`. Demo data,
+  unknown sources and absurd P&L rows are excluded from the sample.
+* Platform comparison: lanes here have fixed parameters and no automatic de-risking after adverse results; the shadow gate counts independent observations but
+  nothing shrinks a lane on a bad holdout. Any such rule would change what lanes trade, so it is an owner decision, not made here. Worth noting: the alerter
+  adapts only in the cautious direction, and says so in the output.
+* Not read: `intraday_orb_monitor.py`; alerter tests not run.

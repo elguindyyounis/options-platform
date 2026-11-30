@@ -341,3 +341,5 @@ Existing items, in order:
 
 * Done: challenge 10 for lane and trade summaries (partial open P&L is flagged, not silently summed).
 * New: challenge 11, a display-only "effective positions" count for correlated baskets (SPY/QQQ/IWM). Any cap needs the owner. Check Desk equity and the Orders page for the same partial-sum gap.
+
+* DONE 2026-11-30 (UX-13, half): `/api/not-taken` returns the newest skipped ideas (`items`) and the Trades strip lists them. Open: per-reason filter chips; UX-14 (join skipped ideas to later marks); owner decision whether lanes should de-risk after an adverse holdout like the alerter's `agent_paper_policy.py`.
