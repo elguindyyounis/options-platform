@@ -151,8 +151,9 @@ Existing items, in order:
 
 ## Done
 
+* **A trade in today's session clears the no-trade alarm at once** (errorfix 2026-11-30, owner in conversation: "Errors are still there"): lanes that traded in the morning still read "10+" because only completed sessions were checked for entries.
 * **No-trade alarm counts only sessions a trader existed for** (errorfix 2026-11-30): the main account (new epoch after the Nov 27 close) and the $1,000 account (added Nov 28) read "10+ sessions quiet" with no session behind them. `quietday` now starts the main account's count at its epoch and the $1,000 account's at its first session; the platform-wide streak is sessions with no entry by anything switched on.
-* **Open question (owner/agent):** `shortterm-options-base` has 0 trades ever while `frozen-baseline-options`, with identical settings, made 13 since Nov 23. Base runs first in each pass; suspected: IBKR's per-contract verification refusing the first request for a contract and accepting later ones. Unconfirmed: lane skips are kept for the last check only. Next step: keep each lane's skip reasons per session.
+* **Open question (owner/agent):** `shortterm-options-base` has 0 trades ever while `frozen-baseline-options`, with identical settings, made 13 since Nov 23. Base runs first in each pass; suspected: IBKR's per-contract verification refusing the first request for a contract and accepting later ones. Unconfirmed: lane skips are kept for the last check only. Next step: keep each lane's skip reasons per session. Update 2026-11-30 17:20 UTC: base opened its first trade (SPY, 17:07 UTC), so it is not blocked outright; the gap with the frozen lane is still unexplained.
 
 * **FL1 registered** (owner 2026-11-30): pass test for the `flow-options` lane, written before its first trade. The lane had made 0 trades because the scanner's first real unusual sightings are from Nov 27 and the lane needs the next day's open interest, so its first possible entries are the Nov 30 open.
 
