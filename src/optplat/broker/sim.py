@@ -8,6 +8,7 @@ from __future__ import annotations
 import threading
 from typing import Any, Iterable, Optional
 
+from .. import fees as fee_mod
 from ..models import (
     STATUS_CANCELLED,
     STATUS_FILLED,
@@ -66,13 +67,13 @@ class SimBroker(BrokerAdapter):
                     if qty < n:
                         warnings.append(f"order {order.id[:8]} sells {n} {intent.contract.occ_symbol.strip()} but only {int(qty)} are held; skipped")
                         continue
-                    self.cash += price * mult * n
+                    self.cash += price * mult * n - fee_mod.option_fees(n, price, fee_mod.SELL, mult)
                     if qty - n > 0:
                         self._positions[intent.contract] = [qty - n, avg]
                     else:
                         self._positions.pop(intent.contract, None)
                 else:
-                    self.cash -= price * mult * n
+                    self.cash -= price * mult * n + fee_mod.option_fees(n, price, fee_mod.BUY, mult)
                     self._positions[intent.contract] = [qty + n, (avg * qty + price * n) / (qty + n)]
                 self._orders[order.broker_order_id] = {
                     "id": order.broker_order_id, "client_id": intent.idempotency_key, "intent": intent,
@@ -214,7 +215,8 @@ class SimBroker(BrokerAdapter):
             fill_price = round(quote.bid * (1 - self.slippage_pct / 100), 2)
             if fill_price <= 0 or intent.limit_price - 1e-9 > fill_price or qty < intent.quantity:
                 return
-            self.cash += fill_price * mult * intent.quantity
+            fees = fee_mod.option_fees(intent.quantity, fill_price, fee_mod.SELL, mult)
+            self.cash += fill_price * mult * intent.quantity - fees
             remaining = qty - intent.quantity
             if remaining > 0:
                 self._positions[intent.contract] = [remaining, avg]
@@ -222,7 +224,8 @@ class SimBroker(BrokerAdapter):
                 self._positions.pop(intent.contract, None)
         else:
             fill_price = round(quote.ask * (1 + self.slippage_pct / 100), 2)
-            cost = fill_price * mult * intent.quantity
+            fees = fee_mod.option_fees(intent.quantity, fill_price, fee_mod.BUY, mult)
+            cost = fill_price * mult * intent.quantity + fees
             if intent.limit_price + 1e-9 < fill_price or cost > self.cash:
                 return
             self.cash -= cost
@@ -231,6 +234,7 @@ class SimBroker(BrokerAdapter):
         rec["status"] = STATUS_FILLED
         rec["filled_qty"] = intent.quantity
         rec["avg_fill_price"] = fill_price
+        rec["fees"] = fees
 
     @staticmethod
     def _status(rec: dict[str, Any]) -> BrokerOrderStatus:

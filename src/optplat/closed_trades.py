@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Callable, Iterable
 
+from . import fees as fee_mod
 from .broker.base import QuoteUnavailable
 from .models import Order, OrderState, Position, Quote, Side
 
@@ -17,7 +18,7 @@ DEFAULT_MIN_TRADES = 30
 CURVE_POINTS = 20  # most recent closed trades shown in the cumulative P&L line
 
 LIMITATIONS = (
-    "Simulated fills only; no commissions or exchange fees are modeled, so real costs would be higher.",
+    "Simulated fills, net of IBKR Pro commission and regulatory fees on both sides (exchange liquidity fees not included).",
     "Closed-trade figures exclude open positions; see open_positions for marks (bid-based, never guessed).",
     "Max drawdown is measured on the closed-trade equity curve only and understates account drawdown.",
     "Trades are grouped per fill, not per independent idea; correlated trades overstate the sample.",
@@ -34,14 +35,13 @@ def describe_fill_model(broker: Any) -> dict[str, Any]:
                 "commissions_modeled": False,
                 "note": "Fill model not reported by this broker; do not assume it is conservative."}
     return {"mode": mode, "buys": "ask plus slippage", "sells": "bid minus slippage", "slippage_pct": float(slip),
-            "commissions_modeled": False,
+            "commissions_modeled": True,
             "note": "Immediate simulated fills at the quoted ask/bid; no queue position, partial fills or market impact."}
 
 
 EVIDENCE_ALWAYS_MISSING = (
     "Out-of-sample holdout (later dates, nothing tuned on them)",
     "Comparison against a do-nothing baseline (backlog item 2)",
-    "Commission and fee model (needs an owner-chosen cost assumption)",
     "Exchange-timestamped option quotes and real broker fills",
 )
 
@@ -81,7 +81,7 @@ def multiple_testing_note() -> dict[str, Any]:
 def breakeven_fee_per_contract(total_pnl: float, contracts: int) -> float | None:
     """Round-trip fee per contract that would erase the realised P&L (display only, no fee is assumed).
 
-    Paper fills carry no commissions (challenge 1). Rather than invent a fee, show how much headroom the
+    P&L is net of fees.py since 2026-11-30 (challenge 1); this shows how much MORE per contract the
     simulated profit has: None when nothing closed or the total is already zero or negative.
     """
     if contracts <= 0 or total_pnl <= 0:
@@ -95,7 +95,9 @@ def closed_trade_pnl(order: Order) -> float | None:
         return None
     if order.cost_basis is None or order.avg_fill_price is None or order.filled_qty <= 0:
         return None
-    return (order.avg_fill_price - order.cost_basis) * order.filled_qty * order.intent.contract.multiplier
+    n, mult = order.filled_qty, order.intent.contract.multiplier
+    gross = (order.avg_fill_price - order.cost_basis) * n * mult
+    return gross - fee_mod.option_fees(n, order.cost_basis, fee_mod.BUY, mult) - fee_mod.option_fees(n, order.avg_fill_price, fee_mod.SELL, mult)
 
 
 def split_half_check(pnls: list[float], *, min_trades: int = DEFAULT_MIN_TRADES) -> dict[str, Any]:
