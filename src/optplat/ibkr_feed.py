@@ -34,6 +34,7 @@ VERIFY_MAX_AGE_S = 5.0
 PRICE_TOLERANCE = 0.005
 TARGET_DTES = (14, 35, 70, 180)
 STRIKES_PER_EXPIRY = 3
+STRIKE_CANDIDATES = 12        # nearest union strikes tried per expiry (each a cached one-contract check)
 DAILY_TTL_S, INTRADAY_TTL_S, CHAIN_TTL_S, STRIKES_TTL_S = 900, 60, 3600, 3600
 
 
@@ -76,6 +77,7 @@ class OwnIBKRFeed:
         self._last_hist = -1e9
         self._verified = False
         self.state = "NOT_CONNECTED"
+        self.stage = ""
         self.last_error: Optional[str] = None
         self.last_quote_at: Optional[str] = None
 
@@ -97,7 +99,7 @@ class OwnIBKRFeed:
         except FeedError:
             raise
         except Exception as exc:  # noqa: BLE001 - one error type for callers; the cause is kept for the panel
-            self.last_error = f"{resource}: {type(exc).__name__}"
+            self.last_error = f"{resource}" + (f" ({self.stage})" if resource == "snapshot" else "") + f": {type(exc).__name__}"
             raise FeedError(self.last_error) from exc
         raise ValueError("Unknown read-only resource")
 
@@ -188,10 +190,11 @@ class OwnIBKRFeed:
             want = self._api.Option(sym, expiry.replace("-", ""), strike, right, "SMART", multiplier=str(mult),
                                     currency="USD", tradingClass=sym)
             rows = [r for r in (self._run(ib.qualifyContractsAsync, want) or []) if r]
-            if len(rows) != 1:
-                raise FeedError("option contract not listed")
-            return rows[0]
-        return self._cached(("option", key), 86400, make)
+            return rows[0] if len(rows) == 1 else None
+        found = self._cached(("option", key), 86400, make)
+        if found is None:
+            raise FeedError("option contract not listed")
+        return found
 
     def _row(self, key: tuple, t: Any, now: datetime) -> dict:
         sym, expiry, right, strike, mult = key
@@ -241,7 +244,7 @@ class OwnIBKRFeed:
             return {"symbol": symbol, "interval": interval, "bars": rows}
         return self._cached(("hist", symbol, interval), INTRADAY_TTL_S if intraday else DAILY_TTL_S, make)
 
-    def _expiries(self, symbol: str) -> list[str]:
+    def _expiries(self, symbol: str) -> tuple[list[str], list[float]]:
         def make() -> list[str]:
             ib = self._session()
             stock = self._stock(symbol)
@@ -249,26 +252,33 @@ class OwnIBKRFeed:
             chains = [p for p in params if p.exchange == "SMART" and p.tradingClass == symbol and str(p.multiplier) == "100"]
             if len(chains) != 1:
                 raise FeedError(f"{symbol}: no single standard option chain")
-            return sorted(chains[0].expirations)
+            return sorted(chains[0].expirations), sorted(float(k) for k in chains[0].strikes)
         return self._cached(("chain", symbol), CHAIN_TTL_S, make)
 
-    def _listed(self, symbol: str, expiry: str) -> dict[float, dict[str, Any]]:
-        """{strike: {'C': contract, 'P': contract}} for strikes listed in BOTH rights of this expiry."""
-        def make() -> dict:
-            ib = self._session()
-            want = self._api.Option(symbol, expiry, exchange="SMART", multiplier="100", currency="USD", tradingClass=symbol)
-            by: dict[float, dict[str, Any]] = {}
-            for d in self._run(ib.reqContractDetailsAsync, want, _timeout=FEED_CALL_TIMEOUT_S) or []:
-                c = d.contract
-                k = _num(c.strike)
-                if c.secType == "OPT" and str(c.multiplier) == "100" and c.right in ("C", "P") and k:
-                    by.setdefault(k, {})[c.right] = c
-            return {k: v for k, v in by.items() if len(v) == 2}
-        return self._cached(("strikes", symbol, expiry), STRIKES_TTL_S, make)
+    def _near(self, symbol: str, expiry: str, union: list[float], spot: float) -> list[tuple[float, Any, Any]]:
+        """Up to STRIKES_PER_EXPIRY strikes nearest spot that THIS expiry lists in both rights, as (strike, call, put).
+
+        The chain's strike list is a union over every expiry, so each candidate is checked with a one-contract
+        qualification (cached, listed or not) rather than downloading every contract of the expiry, which for SPY is
+        hundreds and timed out."""
+        out = []
+        for k in sorted(union, key=lambda x: abs(x - spot))[:STRIKE_CANDIDATES]:
+            iso = _iso_day(expiry)
+            try:
+                call = self._option((symbol, iso, "C", k, 100))
+                put = self._option((symbol, iso, "P", k, 100))
+            except FeedError:
+                continue
+            out.append((k, call, put))
+            if len(out) == STRIKES_PER_EXPIRY:
+                break
+        return out
 
     def snapshot(self, symbol: str, min_dte: int, max_dte: int, max_expiries: int) -> dict:
         now = self._clock()
+        self.stage = "bars"
         bars = self.history(symbol)["bars"]
+        self.stage = "spot"
         stock = self._stock(symbol)
         spot_t = (self._tickers([stock]) or [None])[0]
         spot = _num(getattr(spot_t, "marketPrice", lambda: None)()) if spot_t is not None else None
@@ -276,7 +286,9 @@ class OwnIBKRFeed:
             spot = _num(getattr(spot_t, "last", None)) or _num(getattr(spot_t, "close", None)) or bars[-1]["close"]
         today = now.date()
         window = []
-        for e in self._expiries(symbol):
+        self.stage = "chain"
+        expiries, union = self._expiries(symbol)
+        for e in expiries:
             dte = (date.fromisoformat(_iso_day(e)) - today).days
             if min_dte <= dte <= max_dte:
                 window.append((dte, e))
@@ -287,12 +299,12 @@ class OwnIBKRFeed:
                 if e not in chosen:
                     chosen.append(e)
         contracts, keys = [], []
+        self.stage = "strikes"
         for e in sorted(chosen):
-            listed = self._listed(symbol, e)
-            for k in sorted(listed, key=lambda s: abs(s - spot))[:STRIKES_PER_EXPIRY]:
-                for right in ("C", "P"):
-                    contracts.append(listed[k][right])
-                    keys.append((symbol, _iso_day(e), right, k, 100))
+            for k, call, put in self._near(symbol, e, union, spot):
+                contracts += [call, put]
+                keys += [(symbol, _iso_day(e), "C", k, 100), (symbol, _iso_day(e), "P", k, 100)]
+        self.stage = "quotes"
         rows = [self._row(key, t, now) for key, t in zip(keys, self._tickers(contracts))]
         return {"symbol": symbol, "underlying": spot, "bars": [{"close": b["close"]} for b in bars],
                 "rows": rows, "as_of": now.isoformat()}

@@ -1473,3 +1473,7 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Data feed panel (Desk): `GET /api/data-feed` returns the IBKR connection state and, per data kind and symbol, IBKR or Yahoo, items, when, and why it was not IBKR.
 * Verified: pytest 1134 (20 feed tests on a fake IB, 3 feed-record tests), `node --check`. Not verified: live TWS (checked after deploy). Merged on the owner's standing instruction.
 
+
+## 2026-11-30 (Claude): own feed checks a few strikes near spot instead of whole expiries
+
+* Live after deploy: the own feed connected (client 72) and served SPY daily bars (251), but the SPY chain timed out: listing every contract of an SPY expiry is hundreds of contracts. Now each sampled expiry tries the 12 union strikes nearest spot with cached one-contract checks (listed or not) and keeps the first 3 listed in both rights. A failed snapshot names its step (bars, spot, chain, strikes, quotes). Verified: pytest 1136. Merged on the owner's standing instruction.
