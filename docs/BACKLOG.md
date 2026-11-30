@@ -149,6 +149,8 @@ Existing items, in order:
 
 ## Done
 
+* **Outcome scoring fixed** (owner 2026-11-30): `journal.forward_return` and `signals.study_signal` re-checked recorded snapshots against the cycle START time, so a download that finished >5 s later read as "ahead of the clock" and the outcome was UNOBSERVABLE (about 90% of 4h and 24h outcomes). Now judged at the snapshot's own time when within one cycle (`read_moment`). Agent weights had not moved since Nov 12 because of this.
+
 * **No-trade alarm** (owner 2026-11-30): `quietday.py`, `GET /api/quiet`, NO_TRADES / NO_TRADES_ANYWHERE items on `/api/errors` and as ACTION lines on the Desk. Short-term lanes and the main account alert after 1 quiet session, swing and flow after 3.
 
 * 2026-11-29: display-only "effective positions" (challenge 11): `/api/exposure` counts open option trades as independent bets, merging the alerter's SPY/QQQ/IWM and growth/tech baskets by direction; Desk exposure line says so when baskets are shared. No limit added (a basket cap needs the owner).

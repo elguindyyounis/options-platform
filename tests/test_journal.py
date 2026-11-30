@@ -5,7 +5,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from helpers import NOW
-from optplat.journal import MIN_SAMPLE, OK, PENDING, UNOBSERVABLE, forward_return, journal_summary
+from optplat.dataquality import MAX_SNAPSHOT_AGE_S
+from optplat.journal import (MIN_SAMPLE, OK, PENDING, READ_ALLOWANCE_S, UNOBSERVABLE, forward_return, journal_summary,
+                             read_moment)
 from optplat.marketdata import ChainRow, snapshot_to_dict
 from optplat.models import OptionContract, Right
 from test_engine import EXPIRY, build, snapshot
@@ -128,11 +130,12 @@ def decision(ref=5.0, ts=NOW, fictional=False):
             "payload": {"contract": c.to_dict()}}
 
 
-def record_later(store, hours, bid, ask=None, strike=160.0, fictional=False):
+def record_later(store, hours, bid, ask=None, strike=160.0, fictional=False, download_s=0.0):
     at = NOW + timedelta(hours=hours)
-    snap = replace(snapshot(), as_of=at,
+    done = at + timedelta(seconds=download_s)  # the provider stamps the snapshot when its download finishes
+    snap = replace(snapshot(), as_of=done,
                    rows=(ChainRow(OptionContract("AAA", EXPIRY, Right.CALL, strike), bid, ask or bid + 0.2, 100, 1000, 0.3),))
-    store.record_snapshot("AAA", at, at, "test", fictional, True, snapshot_to_dict(snap))
+    store.record_snapshot("AAA", at, done, "test", fictional, True, snapshot_to_dict(snap))
 
 
 def test_forward_return_uses_the_bid_from_the_first_snapshot_at_or_after_the_horizon():
@@ -155,6 +158,32 @@ def test_a_gap_or_missing_contract_is_unobservable_never_estimated():
     record_later(store, 4.1, bid=6.0, strike=170.0)  # a snapshot exists but without our contract
     assert forward_return(store, decision(), 4, NOW + timedelta(hours=5)) == (UNOBSERVABLE, None)
     assert forward_return(store, decision(ref=0), 4, NOW + timedelta(hours=5)) == (UNOBSERVABLE, None)
+
+
+def test_a_snapshot_whose_download_finished_after_the_cycle_started_is_still_scored():
+    # Live cycles stamp recorded_at at the cycle start; downloads finish seconds later. That used to read as
+    # "ahead of the clock" and made the outcome UNOBSERVABLE, so the committee's agents were almost never scored.
+    engine, manager, *_ = build()
+    record_later(manager.store, 4.1, bid=6.0, download_s=40)
+    assert forward_return(manager.store, decision(), 4, NOW + timedelta(hours=5)) == (OK, 20.0)
+
+
+def test_a_snapshot_stamped_far_ahead_of_its_cycle_is_still_rejected():
+    engine, manager, *_ = build()
+    record_later(manager.store, 4.1, bid=6.0, download_s=READ_ALLOWANCE_S + 60)  # beyond one cycle: truly ahead
+    assert forward_return(manager.store, decision(), 4, NOW + timedelta(hours=5)) == (UNOBSERVABLE, None)
+
+
+def test_a_stale_snapshot_is_still_rejected():
+    engine, manager, *_ = build()
+    record_later(manager.store, 4.1, bid=6.0, download_s=-(MAX_SNAPSHOT_AGE_S + 60))  # quote far older than the cycle
+    assert forward_return(manager.store, decision(), 4, NOW + timedelta(hours=5)) == (UNOBSERVABLE, None)
+
+
+def test_read_moment_only_moves_forward_within_one_cycle():
+    assert read_moment(NOW, NOW + timedelta(seconds=30)) == NOW + timedelta(seconds=30)
+    assert read_moment(NOW, NOW - timedelta(seconds=30)) == NOW
+    assert read_moment(NOW, NOW + timedelta(seconds=READ_ALLOWANCE_S + 1)) == NOW
 
 
 def test_a_later_snapshot_that_fails_the_quality_gate_is_not_used():

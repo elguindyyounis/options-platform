@@ -3,6 +3,19 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-11-30: outcome scoring no longer rejects snapshots whose download finished after the cycle began (with the owner)
+
+* Found while reviewing the Agents page: only 2 committee votes had ever been scored and weights had not moved since Nov 12.
+  `/api/journal/summary` on the Mac showed about 90% of 4h and 24h forward returns UNOBSERVABLE across every disposition.
+* Cause: recorded snapshots carry `recorded_at` = the cycle start and `as_of` = when the download finished. `forward_return`
+  (and `study_signal`) re-ran the quality gate against `recorded_at`, so any download finishing more than the 5 s skew later
+  was rejected as FUTURE_TIMESTAMP. The same bug was fixed on the live path in `engine._vet` on 2026-11-25.
+* Fix: `journal.read_moment` judges a snapshot at its own `as_of` when that is within one cycle (300 s) after `recorded_at`;
+  anything further ahead is still rejected, stale checks are unchanged. No safety control is touched (scoring only).
+* 4 new tests; the main one fails on the old code. 1096 tests pass. Not verified: the real rescored numbers on the Mac
+  (needs the server to pick up the change); some UNOBSERVABLE outcomes are genuine gaps (votes after ~12:00 ET land after the
+  close at 4h, the Nov 27 half day).
+* Merged by the agent with the owner in the conversation (rule 6).
 
 ## 2026-11-28: committee room and committee debate (owner request, chat session)
 
