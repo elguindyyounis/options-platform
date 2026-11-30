@@ -84,7 +84,8 @@ class FakeIB:
         return out
 
     async def reqSecDefOptParamsAsync(self, symbol, fut, sectype, conid):
-        return [SimpleNamespace(exchange="SMART", tradingClass=symbol, multiplier="100", expirations=set(EXPIRIES))]
+        return [SimpleNamespace(exchange="SMART", tradingClass=symbol, multiplier="100", expirations=set(EXPIRIES),
+                                strikes={float(k) for ks in EXPIRIES.values() for k in ks})]
 
     async def reqContractDetailsAsync(self, want):
         return [SimpleNamespace(contract=SimpleNamespace(secType="OPT", multiplier="100", right=r, strike=float(k)))
@@ -212,3 +213,36 @@ def test_main_uses_the_platforms_own_feed():
     from optplat import __main__ as entry
     src = inspect.getsource(entry)
     assert "IBKRDataProvider(transport=OwnIBKRFeed())" in src and "ibkr-platform-research-only" in src
+
+
+def test_snapshot_checks_a_few_strikes_near_spot_not_every_contract_of_an_expiry():
+    ib = FakeIB()
+    asked = []
+    real = ib.qualifyContractsAsync
+
+    async def counting(c):
+        asked.append(c)
+        return await real(c)
+    ib.qualifyContractsAsync = counting
+
+    async def no_bulk(_want):
+        raise AssertionError("downloading every contract of an expiry is too slow for SPY")
+    ib.reqContractDetailsAsync = no_bulk
+    feed = make(ib)
+    feed.snapshot("SPY", 7, 730, 4)
+    first = len(asked)
+    feed.snapshot("SPY", 7, 730, 4)
+    assert first <= 1 + 4 * 2 * ibkr_feed.STRIKE_CANDIDATES and len(asked) == first   # second time all cached
+
+
+def test_a_failed_snapshot_names_the_step():
+    ib = FakeIB()
+
+    async def slow(*_a):
+        raise TimeoutError()
+    ib.reqTickersAsync = slow
+    feed = make(ib)
+    with pytest.raises(FeedError):
+        feed("snapshot", {"symbol": "SPY"})
+    assert feed.last_error == "snapshot (spot): TimeoutError"
+
