@@ -21,6 +21,21 @@ MIN_SAMPLE = 30
 GAP_TOLERANCE = 0.25  # the later snapshot must be within 25% of the horizon (at least 1 hour) after the target time
 
 PENDING, UNOBSERVABLE, OK = "PENDING", "UNOBSERVABLE", "OK"
+READ_ALLOWANCE_S = 300  # one engine cycle: how long after a cycle starts its downloads can still be finishing
+
+
+def read_moment(recorded_at: datetime, as_of: datetime) -> datetime:
+    """When a recorded snapshot was actually in hand, for re-checking it later.
+
+    The engine stamps a snapshot with the cycle's START time (recorded_at), but the provider stamps it when its download
+    FINISHED (as_of), often more than the gate's 5 s skew later. Re-checked against recorded_at, such a snapshot looked
+    "ahead of the clock" and was rejected, so most outcomes came out UNOBSERVABLE (the same bug engine._vet fixed on the
+    live path, 2026-11-25). A snapshot is judged at its own as_of when that falls within one cycle after recorded_at.
+    Anything further ahead is still judged at recorded_at, so it is still rejected as truly ahead. Stale checks are unchanged.
+    """
+    if recorded_at <= as_of <= recorded_at + timedelta(seconds=READ_ALLOWANCE_S):
+        return as_of
+    return recorded_at
 
 
 def forward_return(store: Store, decision: dict[str, Any], horizon_h: float, now: datetime) -> tuple[str, Optional[float]]:
@@ -37,7 +52,8 @@ def forward_return(store: Store, decision: dict[str, Any], horizon_h: float, now
     at = datetime.fromisoformat(row["recorded_at"])
     if at - target > timedelta(hours=max(1.0, horizon_h * GAP_TOLERANCE)):
         return UNOBSERVABLE, None  # a gap (overnight, weekend, outage): do not stretch an old reading across it
-    checked = check_snapshot(snapshot_from_dict(row["payload"]), at)
+    snap = snapshot_from_dict(row["payload"])
+    checked = check_snapshot(snap, read_moment(at, snap.as_of))
     if checked.snapshot is None:
         return UNOBSERVABLE, None
     contract = OptionContract.from_dict(decision["payload"]["contract"])

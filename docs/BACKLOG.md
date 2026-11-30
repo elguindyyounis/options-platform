@@ -153,6 +153,8 @@ Existing items, in order:
 
 * **FL1 registered** (owner 2026-11-30): pass test for the `flow-options` lane, written before its first trade. The lane had made 0 trades because the scanner's first real unusual sightings are from Nov 27 and the lane needs the next day's open interest, so its first possible entries are the Nov 30 open.
 
+* **Outcome scoring fixed** (owner 2026-11-30): `journal.forward_return` and `signals.study_signal` re-checked recorded snapshots against the cycle START time, so a download that finished >5 s later read as "ahead of the clock" and the outcome was UNOBSERVABLE (about 90% of 4h and 24h outcomes). Now judged at the snapshot's own time when within one cycle (`read_moment`). Agent weights had not moved since Nov 12 because of this.
+
 * **Fees on every simulated trade** (owner 2026-11-30): `fees.py` (IBKR Pro Tiered options incl. the $1 order minimum, OCC, CAT, highest ORF, SEC/TAF on sells; IBKR Pro Fixed shares). Applied to the main account (sim broker cash and closed-trade P&L), every option lane (incl. 10x challenge and $1,000 account) and both share lanes. Next: compare with what the IBKR paper mirror actually charged.
 
 * **No-trade alarm** (owner 2026-11-30): `quietday.py`, `GET /api/quiet`, NO_TRADES / NO_TRADES_ANYWHERE items on `/api/errors` and as ACTION lines on the Desk. Short-term lanes and the main account alert after 1 quiet session, swing and flow after 3.
