@@ -415,7 +415,9 @@ def create_app(
             import json as _json
 
             raw = engine.store.get_state("intraday_lab_latest", "")
-            return {"running": intraday_running.is_set(), "report": _json.loads(raw) if raw else None}
+            return {"running": intraday_running.is_set(), "report": _json.loads(raw) if raw else None,
+                    "last_attempt_at": engine.store.get_state("intraday_lab_attempt_at", "") or None,
+                    "error": engine.store.get_state("intraday_lab_error", "") or None}
 
         @app.post("/api/intraday-lab/run", dependencies=[Depends(auth)])
         def intraday_lab_run() -> dict[str, Any]:

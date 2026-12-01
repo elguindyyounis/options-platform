@@ -3,6 +3,18 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-02 (owner conversation follow-up): the nightly lab run never fired (own bug, fixed); first lab lanes promoted
+
+* 16:46 New York 2026-12-01: the newest intraday-lab report was still the 12:57 one, so the first after-close run had not
+  happened (cause not visible: errors were stored but not shown; the per-day flag was also wrong, see below). Started it
+  by hand (`POST /api/intraday-lab/run`, 1,440 random runs): **2 candidates, promoted automatically as paper lanes**:
+  `lab-gap-go-short` (holdout 22 trades on 9 days, +0.97%/trade, PF 3.6, p 0.0007) and `lab-orb-30-short` (120 trades
+  on 18 days, +0.36%/trade, PF 2.2, p 0.0007). Both buy 7-14 DTE puts. Holdout 2026-11-05..12-01 was a falling market.
+* Fix: the run is due when the newest report predates today's 16:15 New York cutoff (a midday run no longer uses up
+  the after-close slot); a failed run retries after 30 minutes; `GET /api/intraday-lab` now shows `error` and
+  `last_attempt_at`. Regression tests replay the 2026-12-01 timeline and a failing run.
+* Merged by the agent with the owner in the conversation (rule 6).
+
 ## 2026-12-02 (owner conversation): the lab's random baseline could never be passed (own bug, fixed)
 
 * First real intraday-lab run on the Mac (00:57 Bangkok; 60 sessions 2026-09-08..12-01, 12 names): 0 candidates. Several
