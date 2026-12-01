@@ -248,3 +248,13 @@ console.log(JSON.stringify({enter:chat(enter),veto:chat(veto),old:chat(old),empt
     assert "shadow" in r["s1"] and "4" in r["s1"] and "-3.1%" in r["s1"] and "switches itself on" in r["s1"]
     assert "active" in r["s2"] and "never start or grow" in r["s2"] and "back to shadow" in r["s2"]
     assert "unknown" in r["s3"]
+
+
+def test_the_data_pill_does_not_claim_fills_are_paused_for_the_platforms_own_feed():
+    """2026-12-02: 'fills paused: BBO time unverified' was always shown, though the own feed verifies every order."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / "src/optplat/static/app.js").read_text()
+    i = js.index('const own = md && md.source === "platform-own"')
+    block = js[i:i + 900]
+    assert '"IBKR " + md.state + (md.connected ? "" : " - no IBKR data")' in block
+    assert block.index("fills paused") > block.index(": own ?")      # only on the old service's branch
