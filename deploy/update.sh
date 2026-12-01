@@ -34,6 +34,10 @@ git fetch --quiet origin stable
 NEW="$(git rev-parse origin/stable)"
 if [ "$OLD" = "$NEW" ]; then echo "already on $OLD"; exit 0; fi
 git merge-base --is-ancestor "$OLD" "$NEW" || { echo "stable is not a fast-forward of $OLD; refusing"; exit 1; }
+# Never restart in the closing window: day-only lanes must be able to close their trades (B-20261201-3).
+if "$APP/.venv/bin/python" -c 'import sys; from optplat.deploy import restart_held; sys.exit(0 if restart_held() else 1)' 2>/dev/null; then
+  echo "inside the closing window of the session; update to $NEW deferred"; exit 0
+fi
 
 # back up the paper database first (online-consistent copy)
 if [ -f "$DATA/optplat.db" ]; then

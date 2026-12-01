@@ -1697,3 +1697,17 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Verified: `python -m pytest -q` 1230 passed; the new tests fail on the old code, including a replay of the 2026-12-01 failure
   (verify refused at 15:46, trade stays open, P1 item at 15:50). Not verified: on the Mac, or that a phone notification arrives
   (needs OPTPLAT_ALERT_NTFY_TOPIC set).
+
+## 2026-12-02 (owner conversation): option lanes on their own thread; no Mac restart near the close (B-20261201-3)
+
+* Seen live, read-only, 2026-12-01 15:50 New York: `shortterm-options-aggr` still held AAPL 261204C352.5 and COIN 261204P112 after
+  the 15:45 flat time; its last check was 15:27:45. Runner `last_success_at` null, about 300 s since start: the server restarted at
+  about 15:45:45 for build 5f46c40, and the first cycle was still reading chains at about 40 s per symbol. The lanes run only after
+  a cycle, so nothing tried the flat-time close. PR #159's alert would name these trades but cannot close them.
+* Change: `Runner` steps `maybe_option_lanes` on its own thread every `LANES_EVERY_S` (60 s); each lane keeps its own throttle
+  (short-term 120 s) and lock. `deploy.restart_held` plus a guard in `deploy/update.sh` defer an update from 30 minutes before the
+  close to 10 minutes after (early closes count). No exit rule, flat time, fill rule or order path changed.
+* Side effect: short-term lanes now check every 2 minutes as designed instead of once per cycle, so they ask IBKR for more
+  verifications; the per-tier budget (main account first) is unchanged.
+* Verified: `python -m pytest -q` 1241 passed; the 3 new tests fail on the old code. Not verified on the Mac: that tomorrow's
+  15:45-16:00 checks run and close the short-term trades.
