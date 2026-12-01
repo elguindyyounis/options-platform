@@ -19,7 +19,7 @@ from .agents import rsi, sma
 from .events import ETFS, EventCalendar
 from .marketdata import Bar, MarketDataProvider
 from .models import utcnow
-from .scanner import SECTOR_OF, UNIVERSE, completed_bars
+from .scanner import SECTOR_OF, UNIVERSE, completed_bars, completed_daily_bars
 from .shortterm import lane_report
 from . import fees as fee_mod
 from .lane_control import paused as lane_paused
@@ -137,7 +137,7 @@ class SwingLane:
             return out
         self.store.set_state("swing_last_run", now.isoformat())
         try:
-            raw = self.provider.daily_bars(self.symbols, months=BARS_MONTHS)  # type: ignore[call-arg]
+            raw = completed_daily_bars(self.provider, self.symbols, BARS_MONTHS)
         except Exception as exc:  # noqa: BLE001 - no data means no entry, and the reason is shown
             out["errors"].append(f"daily bars unavailable: {type(exc).__name__}: {str(exc)[:100]}")
             return out

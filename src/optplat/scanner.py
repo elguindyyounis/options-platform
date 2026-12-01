@@ -50,6 +50,17 @@ def _finite(x: Any) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
+def completed_daily_bars(provider: Any, symbols: Sequence[str], months: int = 2) -> dict[str, list[Bar]]:
+    """Daily bars for a caller that only uses completed days (it drops today's forming bar with completed_bars): a
+    provider that can, keeps them from the last close all session instead of refreshing every name (2026-12-02)."""
+    import inspect
+    try:
+        takes = "completed_only" in inspect.signature(provider.daily_bars).parameters
+    except (TypeError, ValueError):
+        takes = False
+    return provider.daily_bars(symbols, months, completed_only=True) if takes else provider.daily_bars(symbols, months)
+
+
 def completed_bars(bars: Sequence[Bar], now: datetime) -> list[Bar]:
     """Drop today's bar while the session is open: its volume is partial and would look like a collapse."""
     out = [b for b in bars if _finite(b.close) and b.close > 0 and _finite(b.volume) and b.volume >= 0]
@@ -381,7 +392,7 @@ class Scanner:
                                               "oi_confirm_fraction": OI_CONFIRM_FRACTION},
                                "limitations": list(LIMITATIONS)}
         try:
-            raw = self.provider.daily_bars(self.universe)  # type: ignore[attr-defined]
+            raw = completed_daily_bars(self.provider, self.universe)
         except Exception as exc:  # noqa: BLE001 - say so, never fabricate a ranking
             out["errors"].append(f"daily bars unavailable: {type(exc).__name__}: {str(exc)[:100]}")
             self.store.record_scan(now, fict, out)

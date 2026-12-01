@@ -1673,4 +1673,9 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Found live 2026-12-02 00:43 Bangkok: the main account's only position (TLT 270219C81) was UNOBSERVABLE every cycle, "Quote is stale (age -283s)". The cycle reads the 20 watchlist chains first (about 5 minutes that night), then fetches the held quote, but judged it against the cycle's start time: a fresh quote looked "from the future", so its exits were never checked and entries were sized as if it were worth $0.
 * Fix (`engine._run_exits`): ask the provider again for every held contract just before exits, and judge at `max(cycle start, now)`. The 60-second staleness limit is unchanged; a quote that is really old is still UNOBSERVABLE (test).
 * Verified: `python -m pytest -q` passes (2 new; the slow-cycle test fails on the old code). Not verified live yet.
+## 2026-12-02 (Claude, owner conversation): the scanner keeps daily bars all session; budget skips are labelled
+
+* Found live 03:23 Bangkok: ~25 large names (DIS, GM, VZ, T ...) fell to Yahoo in one second as "IBKR had no bars". They were left out by the daily-bar budget (20 new names per 10 minutes), not missing at IBKR. And the scanner's ~200 names were refetched every 2 hours in session (#143's rule for a still-forming bar) although the scanner, swing and next-session plan drop today's bar anyway.
+* Change: `daily_bars(..., completed_only=True)` for those three callers (`scanner.completed_daily_bars`); the own feed keeps bars fetched since the last close for the whole session for such reads, and still refetches once after the close. Readers that use today's bar (regime, snapshots) are unchanged. Budget skips are labelled "IBKR daily-bar budget used this round".
+* Verified: `python -m pytest -q` 1225 passed (3 new; they fail on the old code). Not verified live.
 * Merged by the agent (owner conversation, rule 6).

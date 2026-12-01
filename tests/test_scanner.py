@@ -397,3 +397,21 @@ def test_scan_records_the_regime_reading_on_each_shadow_follow_for_r1():
     sc.run()
     follows = store.shadow_all_follows(True)
     assert follows and all(f.get("regime_label") == reg.label for f in follows)
+
+
+def test_completed_daily_bars_asks_for_completed_only_when_the_provider_can():
+    from optplat.scanner import completed_daily_bars
+    seen = []
+
+    class New:
+        def daily_bars(self, symbols, months=2, completed_only=False):
+            seen.append(completed_only)
+            return {}
+
+    class Old:
+        def daily_bars(self, symbols, months=2):
+            seen.append("old")
+            return {}
+    completed_daily_bars(New(), ["A"])
+    completed_daily_bars(Old(), ["A"])
+    assert seen == [True, "old"]
