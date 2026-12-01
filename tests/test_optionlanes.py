@@ -564,6 +564,22 @@ def test_a_lane_remembers_what_its_last_check_did_and_why_it_did_not_trade():
     assert saved["opened"] == 0 and saved["at"] == now.isoformat() and "errors" in saved and "skips" in saved
 
 
+def test_a_quiet_check_does_not_erase_the_last_check_that_tried_something():
+    """2026-11-30: a swing lane decides once per bar, so the hourly checks after it overwrote the only explanation."""
+    now = datetime(2026, 11, 12, 15, 0, tzinfo=timezone.utc)
+    lane, prov, store, _ = make(replace(ol.FLOW, budget_usd=20000.0), now=now)
+    tried = {"lane": lane.p.lane, "at": now.isoformat(), "opened": [], "closed": [], "errors": [], "skips": ["AAPL: no call met the limits"], "skipped": 0}
+    lane._remember(tried)
+    later = (now + timedelta(hours=1)).isoformat()
+    lane._remember({"lane": lane.p.lane, "at": later, "opened": [], "closed": [], "errors": [], "skips": [], "skipped": 0})
+    last = json.loads(store.get_state(f"optlane_last_result:{lane.p.lane}", ""))
+    kept = json.loads(store.get_state(f"optlane_last_tried:{lane.p.lane}", ""))
+    assert last["at"] == later and last["skips"] == []
+    assert kept["at"] == now.isoformat() and kept["skips"] == ["AAPL: no call met the limits"]
+    rep = next(l for l in ol.OptionLanes(prov, store, clock=lambda: now).reports(now)["lanes"] if l["label"] == lane.p.label)
+    assert rep["last_tried"]["skips"] == ["AAPL: no call met the limits"] and rep["last_check"]["at"] == later
+
+
 def test_frozen_baseline_is_pinned_and_independent():
     """Challenge 3: the yardstick lane must never drift. Changing its settings is an owner decision (new lane id, new fingerprint)."""
     assert ol.params_fingerprint(ol.FROZEN_BASELINE) == ol.FROZEN_FINGERPRINT
@@ -643,3 +659,61 @@ def test_a_lane_pick_is_followed_in_the_shadow_book_tagged_with_the_lane_and_a_f
     monkeypatch.setattr(ol.shadow, "context", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     lane2.step(force=True)
     assert len(opened(lane2, prov2, store2)) == 1 and store2.shadow_all_follows(True) == []
+
+
+# ------------------------------------------------------------ errorfix 2026-11-30: a failed entry is retried, not dropped
+def _fail_window_once(prov):
+    real = prov.snapshot_window
+    state = {"failed": False}
+
+    def flaky(symbol, *a, **k):
+        if not state["failed"]:
+            state["failed"] = True
+            raise TimeoutError("chain timed out")
+        return real(symbol, *a, **k)
+    prov.snapshot_window = flaky
+
+
+def test_a_swing_signal_whose_entry_failed_is_tried_again_at_the_next_check():
+    data, now = uptrend()
+    lane, prov, store, box = make(replace(ol.SWING_AGGR, symbols=("AAPL",), budget_usd=20000.0), daily=data, now=now)
+    _fail_window_once(prov)
+    first = lane.step(force=True)
+    assert opened(lane, prov, store) == [] and first["errors"]
+    box[0] = now + timedelta(hours=1)
+    lane.feed._cache.clear()
+    lane.step(force=True)
+    assert len(opened(lane, prov, store)) == 1                              # same bar, second check: bought
+    box[0] = now + timedelta(hours=2)
+    lane.feed._cache.clear()
+    lane.step(force=True)
+    assert len(opened(lane, prov, store)) == 1                              # and never twice on that bar
+
+
+def test_a_flow_sighting_whose_entry_failed_or_was_capped_waits_for_the_next_check():
+    now = datetime(2026, 11, 12, 15, 0, tzinfo=timezone.utc)
+    names = ("AAPL", "MSFT", "NVDA", "AMZN")
+    fus = [{"symbol": s, "contract": f"{s:<6}261218C00300000", "prior_day": "2026-11-11", "prior_volume": 800, "prior_oi": 40, "oi_change": 520,
+            "oi_verdict": "OI_ROSE", "position_read": "BUY_TO_OPEN", "lean": "BULLISH", "prior_low_oi": False, "prior_ratio": 20.0, "sector": s}
+           for s in names]
+    lane, prov, store, box = make(replace(ol.FLOW, budget_usd=20000.0), now=now)
+    store.record_scan(now, True, {"as_of": now.isoformat(), "session_day": "2026-11-12", "follow_ups": fus})
+    _fail_window_once(prov)
+    lane.step(force=True)
+    first = {t["symbol"] for t in opened(lane, prov, store)}
+    assert "AAPL" not in first and len(first) <= ol.MAX_ENTRIES_PER_STEP     # AAPL's chain failed; the cap left one waiting
+    box[0] = now + timedelta(minutes=30)
+    lane.feed._cache.clear()
+    lane.step(force=True)
+    assert {t["symbol"] for t in opened(lane, prov, store)} == set(names)    # the failed and the capped sighting both entered
+    box[0] = now + timedelta(minutes=60)
+    lane.feed._cache.clear()
+    lane.step(force=True)
+    assert len(opened(lane, prov, store)) == len(names)                      # each sighting entered once
+
+
+def test_a_check_with_no_current_scan_says_so_in_the_last_check():
+    now = datetime(2026, 11, 12, 15, 0, tzinfo=timezone.utc)
+    lane, prov, store, _ = make(replace(ol.FLOW, budget_usd=20000.0), now=now)
+    lane.step(force=True)
+    assert json.loads(store.get_state(f"optlane_last_result:{lane.p.lane}", ""))["note"] == "no scan yet"

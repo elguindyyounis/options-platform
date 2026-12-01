@@ -46,11 +46,13 @@ def _ny_day(ts: Any) -> Optional[date]:
 
 
 def quiet_streak(entry_days: Iterable[Optional[date]], sessions: list[date]) -> int:
-    """Completed sessions in a row, newest first, with no entry."""
-    days = {d for d in entry_days if d is not None}
+    """Completed sessions in a row, newest first, with no entry since. An entry on or after a session ends the streak
+    there, so a trade in today's session (still open, so not in ``sessions``) clears the alarm at once (2026-11-30:
+    lanes that had traded that morning still read "10+ sessions without a trade")."""
+    newest = max((d for d in entry_days if d is not None), default=None)
     streak = 0
     for s in sessions:
-        if s in days:
+        if newest is not None and newest >= s:
             break
         streak += 1
     return streak

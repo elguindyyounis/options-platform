@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import socket
@@ -159,7 +160,10 @@ def main() -> None:
         from .ibkr_feed import OwnIBKRFeed
 
         # Owner decision 2026-11-30: the platform's own read-only IBKR connection (client 72), never the Alerter's.
-        provider = IBKRDataProvider(transport=OwnIBKRFeed())
+        # Daily bars are kept on disk beside the database, so a restart does not fetch every name from IBKR again.
+        cache_dir = os.environ.get("OPTPLAT_IBKR_CACHE_DIR") or str(
+            Path(os.environ.get("OPTPLAT_DB", "optplat.db")).resolve().parent / "ibkr_cache")
+        provider = IBKRDataProvider(transport=OwnIBKRFeed(cache_dir=cache_dir))
         provider.name = "ibkr-platform-research-only"
         if os.environ.get("OPTPLAT_DATA_FALLBACK", "yahoo") == "yahoo":
             # Owner decision 2026-11-27: Yahoo only where IBKR has no research data; never for order quotes.
@@ -241,6 +245,11 @@ def main() -> None:
             sys.exit("OPTPLAT_COMMITTEE must be off, shadow or active")
         engine.set_config({"committee_mode": mode})  # saved with the other settings; the dashboard can change it later
     runner = Runner(engine)
+    if sys.platform == "darwin" and os.environ.get("OPTPLAT_MANAGED") == "1" \
+            and os.environ.get("OPTPLAT_KEEP_AWAKE", "1") != "0":
+        from .keepawake import KeepAwake
+        runner.keep_awake = KeepAwake(runner.running)  # owner 2026-11-30: Mac stays awake around market hours
+        runner.keep_awake.start()
     dashboard = f"http://127.0.0.1:{port}"
     print(f"Dashboard: {dashboard}   broker={which}   data={data}", flush=True)
     if data == "demo":
