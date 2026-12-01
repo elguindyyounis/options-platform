@@ -17,3 +17,4 @@ _to_delete/
 .DS_Store
 *_preview.html
 ibkr_cache/
+logs-mirror/
