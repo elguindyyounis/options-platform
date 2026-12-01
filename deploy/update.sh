@@ -55,6 +55,8 @@ rollback() {
 }
 git merge --ff-only --quiet "$NEW"
 if ! "$APP/.venv/bin/python" -m pip install --quiet -e "$SPEC" || ! "$APP/.venv/bin/python" -m compileall -q src; then rollback; exit 1; fi
+# Restart between engine cycles, not in the middle of one (2026-12-02). At most 10 minutes; never blocks for good.
+"$APP/.venv/bin/python" -m optplat.deploy wait-cycle || true
 echo "updated $OLD -> $NEW; restarting"
 launchctl kickstart -k "gui/$(id -u)/$LABEL" \
   || launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$LABEL.plist" \

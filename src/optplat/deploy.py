@@ -67,3 +67,41 @@ def restart_held(now: Optional[datetime] = None) -> bool:
 def _launch(script: Path) -> None:
     subprocess.Popen(["/bin/bash", str(script)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)
+
+
+def wait_for_cycle_end(max_wait_s: float = 600.0, poll_s: float = 10.0, get: Any = None, sleep: Any = time.sleep,
+                       clock: Any = time.monotonic) -> str:
+    """Wait (at most ``max_wait_s``) while the running server is in the middle of an engine cycle, so a restart does not
+    cut it short. Returns "QUIET", "TIMEOUT" or "NO_ANSWER" (server not answering: nothing to protect). Never raises."""
+    get = get or _status_from_local_server
+    end = clock() + max_wait_s
+    while True:
+        try:
+            status = get()
+        except Exception:  # noqa: BLE001
+            status = None
+        if not isinstance(status, dict):
+            return "NO_ANSWER"
+        if not status.get("cycle_in_progress_since"):
+            return "QUIET"
+        if clock() >= end:
+            return "TIMEOUT"
+        sleep(poll_s)
+
+
+def _status_from_local_server() -> Optional[dict[str, Any]]:
+    import json
+    from urllib.request import ProxyHandler, Request, build_opener
+
+    from .feed_alarm import DATA, read_config
+    cfg = read_config(DATA / "config.env")
+    req = Request(f"http://127.0.0.1:{cfg.get('OPTPLAT_PORT', '8800')}/api/engine/status",
+                  headers={"X-API-Token": cfg.get("OPTPLAT_API_TOKEN", "")})
+    with build_opener(ProxyHandler({})).open(req, timeout=8) as r:
+        return json.loads(r.read(5_000_000))
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["wait-cycle"]:
+        print(f"engine cycle: {wait_for_cycle_end()}")

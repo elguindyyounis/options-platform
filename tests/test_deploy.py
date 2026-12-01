@@ -250,3 +250,21 @@ def test_the_updater_checks_the_closing_window_before_it_changes_anything():
     guard = text.index("restart_held()")
     assert guard < text.index("git merge --ff-only") and guard < text.index("launchctl kickstart -k \"gui/$(id -u)/$LABEL\" \\")
     assert "deferred\"; exit 0" in text
+
+
+def test_the_updater_waits_for_the_engine_cycle_to_end_before_restarting():
+    from optplat.deploy import wait_for_cycle_end
+    states = iter([{"cycle_in_progress_since": "2026-12-02T20:45:00+00:00"}] * 3 + [{"cycle_in_progress_since": None}])
+    slept = []
+    assert wait_for_cycle_end(get=lambda: next(states), sleep=slept.append, clock=lambda: 0.0) == "QUIET"
+    assert len(slept) == 3
+    t = iter(range(0, 10_000, 10))
+    busy = {"cycle_in_progress_since": "x"}
+    assert wait_for_cycle_end(max_wait_s=60, get=lambda: busy, sleep=lambda s: None, clock=lambda: next(t)) == "TIMEOUT"
+    assert wait_for_cycle_end(get=lambda: (_ for _ in ()).throw(OSError())) == "NO_ANSWER"
+
+
+def test_update_sh_waits_for_the_cycle_just_before_it_restarts():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "deploy" / "update.sh").read_text()
+    assert src.index("optplat.deploy wait-cycle || true") < src.index('echo "updated $OLD -> $NEW; restarting"')

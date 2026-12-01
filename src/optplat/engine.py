@@ -229,6 +229,7 @@ class TradingEngine:
             },
             "recent_outcomes": self.recent_outcomes(),
             "exit_plans": self.exit_plans(),
+            "cycle_in_progress_since": (lambda t: t.isoformat() if t else None)(getattr(self, "cycle_in_progress_since", None)),
         }
 
     def exit_plans(self) -> list[dict[str, Any]]:
@@ -280,6 +281,15 @@ class TradingEngine:
 
     # ---- cycle --------------------------------------------------------
     def run_cycle(self) -> dict[str, Any]:
+        """One cycle. While it runs, ``status()["cycle_in_progress_since"]`` says so, and the Mac's updater waits for it to
+        end before restarting (2026-12-02: three restarts in 20 minutes each cut a cycle short)."""
+        self.cycle_in_progress_since = datetime.now(timezone.utc)
+        try:
+            return self._run_cycle()
+        finally:
+            self.cycle_in_progress_since = None
+
+    def _run_cycle(self) -> dict[str, Any]:
         with self._lock:
             now = self.clock()
             cfg = self.config()
