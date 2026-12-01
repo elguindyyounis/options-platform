@@ -3,6 +3,22 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-02 (owner conversation): published SPY/QQQ strategies in the intraday lab
+
+* Owner: "so many trading bots focus on QQQ or SPY with a well proven known strategy, we shouldn't be reinventing the
+  wheel". Added to `intraday_lab.PUBLISHED`, rules as published:
+  - 5-minute opening-range breakout (Zarattini & Aziz 2023, SSRN 4416622): the first bar's direction at 09:35, doji
+    skipped, stop at the first bar's low or high, 10R target, else out at the close.
+  - Noise-area intraday momentum (Zarattini, Aziz & Barbon 2024, SFI RP 24-97): boundaries from the open (gap-adjusted
+    with the prior close) and the 14-session mean move to each time of day, checks at HH:00/HH:30, VWAP trailing stop,
+    out at the close. 5-minute bars instead of the paper's 1-minute; sizing (vol target, leverage) not modelled: the
+    lab judges the move per trade.
+* Both run on SPY and QQQ, long and short judged together, against a same-entries coin-flip-direction baseline.
+* Options cost bar revised before the first real run: the cheaper of 0-2 DTE and 7-14 DTE for each trade's hold (the
+  first version priced every hold as a 0-2 day option, which no all-day strategy could pass).
+* Tests: 4 new (published rules, 14-session boundaries, half-hour checks, baseline type, cost bars). Not verified: a
+  real run (needs the Mac); how far 5-minute bars differ from the papers' 1-minute results.
+
 ## 2026-12-02 (owner conversation): simplify, step 1, losing lanes paused
 
 * Owner approved the simplification (SPY/QQQ plus published strategies; everything else off or record-only) and asked to
