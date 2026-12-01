@@ -168,6 +168,8 @@ Existing items, in order:
 
 ## Done
 
+* 2026-12-01: IBKR feed circuit breaker: a connected but silent session no longer stretches a cycle past 15 minutes (B-20261201-2). Still open: a per-cycle IBKR time budget in the engine, and why the held TLT 270219C81 got no quote.
+
 * **Kronos shadow forecaster + K1** (owner 2026-12-01): optional, record-only (`kronos_shadow.py`, `deploy/install_kronos.sh`, `GET /api/kronos`). Stores 5-minute bars of the short-term names (30 days) so the model has multi-day context; forecasts in a background thread; K1 pre-registered.
 
 * **Movement floor on the options account + decider label (2026-12-01).** The options account bought a TLT call

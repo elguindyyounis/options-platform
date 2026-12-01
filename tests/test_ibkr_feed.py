@@ -363,3 +363,91 @@ def test_bars_fetched_before_the_open_are_fetched_again_once_it_opens():
     now[0] = datetime(2026, 12, 1, 14, 35, tzinfo=timezone.utc)                 # 09:35: today's bar now exists
     feed.history("SPY")
     assert daily_fetches(ib) == 2
+
+
+# ---- circuit breaker (2026-12-01: a connected session that stopped answering stretched one cycle past 15 minutes) ----
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def hanging_runner(ib, hang):
+    """Like run_inline, but every IBKR request (not isConnected/disconnect) times out while hang["on"] is set."""
+    import concurrent.futures
+
+    def run(fn, *args, _timeout=None, **kwargs):
+        name = getattr(fn, "__name__", "")
+        ib.calls.append(("run", name))
+        if hang["on"] and name not in ("isConnected", "disconnect", "connectAsync", "managedAccounts",
+                                       "reqMarketDataType"):
+            raise concurrent.futures.TimeoutError()
+        return run_inline(fn, *args, **kwargs)
+    return run
+
+
+def breaker_feed(hang):
+    ib, clock = FakeIB(), Clock()
+    feed = OwnIBKRFeed(ib=ib, api=Api, runner=hanging_runner(ib, hang), clock=lambda: NOW, monotonic=clock)
+    return feed, ib, clock
+
+
+def test_two_timeouts_in_a_row_drop_the_session_and_later_calls_fail_fast():
+    hang = {"on": True}
+    feed, ib, clock = breaker_feed(hang)
+    for sym in ("AAA", "BBB"):
+        with pytest.raises(FeedError):
+            feed("history", {"symbol": sym})
+    assert feed.state == "DEGRADED" and not ib.connected and feed.breaker_trips == 1
+    sent = len(ib.calls)
+    with pytest.raises(FeedError):
+        feed("history", {"symbol": "CCC"})
+    assert len(ib.calls) == sent                       # refused without touching IBKR
+    h = feed.health()
+    assert h["connected"] is False and h["breaker_trips"] == 1 and h["breaker_open_s"] > 0
+
+
+def test_after_the_pause_the_next_request_reconnects_and_works():
+    hang = {"on": True}
+    feed, ib, clock = breaker_feed(hang)
+    for sym in ("AAA", "BBB"):
+        with pytest.raises(FeedError):
+            feed("history", {"symbol": sym})
+    hang["on"] = False
+    clock.t += ibkr_feed.BREAKER_OPEN_S + 1
+    connects = sum(1 for c in ib.calls if c[0] == "connect")
+    assert len(feed("history", {"symbol": "SPY"})["bars"]) == 30
+    assert sum(1 for c in ib.calls if c[0] == "connect") == connects + 1
+    assert feed.state == "CONNECTED" and feed.health()["breaker_open_s"] == 0
+
+
+def test_a_single_timeout_between_answers_does_not_trip():
+    hang = {"on": False}
+    feed, ib, clock = breaker_feed(hang)
+    feed("history", {"symbol": "SPY"})
+    for ok in ("IWM", "DIA", "XLF"):                    # a fresh symbol each time, so the answer really comes from IBKR
+        hang["on"] = True
+        with pytest.raises(FeedError):
+            feed("history", {"symbol": "QQQ"})
+        hang["on"] = False
+        feed("history", {"symbol": ok})
+    assert feed.breaker_trips == 0 and feed.state == "CONNECTED"
+
+
+def test_a_silent_session_costs_two_timeouts_per_pause_not_one_per_symbol():
+    hang = {"on": False}
+    feed, ib, clock = breaker_feed(hang)
+    names = ["S%02d" % i for i in range(20)]           # a watchlist-sized pass
+    for sym in names:
+        feed("history", {"symbol": sym})               # daily bars and listings cached, as during a session
+    hang["on"] = True
+    start = len(ib.calls)
+    for sym in names:
+        with pytest.raises(FeedError):
+            feed("snapshot", {"symbol": sym})
+    asked = [c for c in ib.calls[start:] if c[0] == "run" and c[1] not in ("isConnected", "disconnect")]
+    assert len(asked) == ibkr_feed.BREAKER_TIMEOUTS     # before: 20 timeouts of up to 40 s each, about 13 minutes
+    assert feed.state == "DEGRADED"
