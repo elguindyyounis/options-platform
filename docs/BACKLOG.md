@@ -177,6 +177,8 @@ Existing items, in order:
 
 ## Done
 
+* **Self-approving paper lanes** (owner 2026-12-02: "approve on your own ... if it doesn't work fix it"): `lab_lanes.py`. A lab CANDIDATE becomes a paper options lane at once; trades on the setup's own signal and exits; paused automatically after 20 closed trades not positive after fees, or 2 lab runs in a row that reject it. The intraday lab runs itself nightly after 16:15 New York. `GET /api/lab-lanes`. CLAUDE.md records the owner's rules (backtest first, the platform approves paper lanes, fix your own failures).
+
 * **Published SPY/QQQ strategies in the intraday lab** (owner 2026-12-02): 5-minute ORB (Zarattini & Aziz 2023) and noise-area momentum (Zarattini, Aziz & Barbon 2024), rules as published, coin-flip-direction baseline. A pass becomes a proposed SPY/QQQ options lane (owner decides).
 
 * **Simplify, step 1: losing lanes paused** (owner 2026-12-02: "Yes ... keep our successful lanes that are almost there"): `lane_control.py`. `swing-options-aggr`, `swing-options-base`, `swing-pullback` and `shortterm-ema9-vwap` open no new trades; open trades keep their exits; records and SW1/ST1 stay. Kept: short-term options (aggr, base, frozen), 10x challenge, $1,000 account, flow options (single names, FL1), the main account. Next: the two published SPY/QQQ strategies in the intraday lab.

@@ -406,6 +406,10 @@ def create_app(
             except Exception as exc:  # noqa: BLE001 - say why, never invent results
                 raise HTTPException(status_code=502, detail=f"The lab could not run: {type(exc).__name__}: {str(exc)[:120]}") from exc
 
+        @app.get("/api/lab-lanes", dependencies=[Depends(auth)])
+        def lab_lanes_report() -> dict[str, Any]:
+            return engine.option_lanes.lab.report(engine.clock())
+
         @app.get("/api/intraday-lab", dependencies=[Depends(auth)])
         def intraday_lab_latest() -> dict[str, Any]:
             import json as _json

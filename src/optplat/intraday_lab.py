@@ -244,7 +244,7 @@ SETUPS: tuple[Setup, ...] = (
 # ------------------------------------------------------------------ published strategies (rules as written by their authors)
 def orb5_signal(d: Day, i: int) -> int:
     """Zarattini & Aziz (2023), 5-minute ORB: the first 5-minute bar's direction, entered at 09:35; a doji takes nothing."""
-    if i != 0 or len(d.bars) < 2:
+    if i != 0 or not d.bars:  # only the first bar is needed: live, the entry is at 09:35 when it has just closed
         return 0
     b = d.bars[0]
     if abs(b.close - b.open) <= b.open * 0.0001:
@@ -562,6 +562,10 @@ def run_and_store(store: Any, symbols: Sequence[str], fictional: bool, **kw: Any
     try:
         bars, errors = load_bars(store, symbols, fictional, **kw)
         rep = {**evaluate(bars, fictional), "data_errors": errors}
+        store.set_state("intraday_lab_latest", json.dumps(rep, default=str))
+        from . import lab_lanes  # promote / pause paper lanes from this run (owner 2026-12-02: the platform decides)
+
+        rep["lab_lanes"] = lab_lanes.update(store, rep, utcnow())
         store.set_state("intraday_lab_latest", json.dumps(rep, default=str))
         return rep
     finally:
