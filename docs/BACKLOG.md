@@ -48,6 +48,8 @@ Own data the owner provides stays out of commits and logs, and results are label
 
 ## Next up
 
+* **Kronos follow-ups (after K1 has data, display only first).** A Lab card for `/api/kronos`. Descriptive only until K1 has a verdict: would the short-term lanes' trades have done better when Kronos agreed? Any filter or vote from Kronos needs its own registered test with costs and the owner.
+
 * **Debit spreads for the options account (owner, 2026-12-01).** With the movement floor (below) most volatile names
   are "too expensive for the size cap" on $1,000, so the account may sit idle. A one-strike-wide debit spread costs a
   fraction of the call. Build order: a simulated spread lane first (needs the multi-leg position model noted under the
@@ -165,6 +167,8 @@ Existing items, in order:
 * Multi-leg support is deliberately out of scope until single-leg paper results are understood.
 
 ## Done
+
+* **Kronos shadow forecaster + K1** (owner 2026-12-01): optional, record-only (`kronos_shadow.py`, `deploy/install_kronos.sh`, `GET /api/kronos`). Stores 5-minute bars of the short-term names (30 days) so the model has multi-day context; forecasts in a background thread; K1 pre-registered.
 
 * **Movement floor on the options account + decider label (2026-12-01).** The options account bought a TLT call
   (bond ETF, about 0.7% a day) because it was the only name that fit the $348 size cap. `MovementFloor` now skips

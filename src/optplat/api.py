@@ -299,6 +299,12 @@ def create_app(
 
     if engine is not None:
 
+        @app.get("/api/kronos", dependencies=[Depends(auth)])
+        def kronos_report() -> dict[str, Any]:
+            from .kronos_shadow import report
+
+            return report(engine.store, engine.provider.fictional, engine.kronos)
+
         @app.get("/api/regime", dependencies=[Depends(auth)])
         def market_regime() -> dict[str, Any]:
             from .regime import describe
