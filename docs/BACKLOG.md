@@ -177,6 +177,8 @@ Existing items, in order:
 
 ## Done
 
+* **Simplify, step 1: losing lanes paused** (owner 2026-12-02: "Yes ... keep our successful lanes that are almost there"): `lane_control.py`. `swing-options-aggr`, `swing-options-base`, `swing-pullback` and `shortterm-ema9-vwap` open no new trades; open trades keep their exits; records and SW1/ST1 stay. Kept: short-term options (aggr, base, frozen), 10x challenge, $1,000 account, flow options (single names, FL1), the main account. Next: the two published SPY/QQQ strategies in the intraday lab.
+
 * **Intraday strategy lab** (owner 2026-12-02: backtest before paper trading): `intraday_lab.py`, 8 declared setups x long/short on 5-minute bars of the core names, holdout = last 30% of days, random-entry comparison (Bonferroni over 16), options cost bar, `GET /api/intraday-lab`, `POST /api/intraday-lab/run`. Downloads 60 days (research history only) and stores them, so history grows.
 
 * **One unpriceable held option no longer pauses every entry** (owner 2026-12-02): a thin TLT call (Feb 2027 $81, no live IBKR quote) froze the main account's entries for the whole session. With the simulator as the broker, entries go on and are sized as if that position were worth $0 (equity minus what the simulator counts it at; the open-premium cap is checked on the same $0 view). Any other broker still pauses. The position still exits only on a real quote. Error advice no longer points at the Alerter's data service.
