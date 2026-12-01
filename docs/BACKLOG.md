@@ -48,6 +48,9 @@ Own data the owner provides stays out of commits and logs, and results are label
 
 ## Next up
 
+* **Stream 5-minute bars instead of asking for them again (found 2026-12-01).** IBKR can keep a bar request open and push each new bar (`keepUpToDate`), so the core names would cost one historical request per day instead of two every 10 minutes. Needs resubscribing after the Gateway's daily restart; test on the Mac before relying on it.
+* **Verification misses on thin contracts (found live 2026-12-01).** "IBKR could not verify ... not bought" on UNG, ASML, CRWD, GLD (Jan 2027 and Dec 2026 options): IBKR's newest timestamped BID_ASK tick must be under 5 s old, and quiet contracts do not tick that often. Not a data-budget problem. Options that keep the rule: ask again once or twice a few seconds later; prefer the nearer, busier expiry. Loosening the 5 s rule is an owner decision.
+
 * **Flow lane coverage (found 2026-11-30, display first).** Half of the Nov 27 sightings (20 of 40) have an UNCLEAR side, and the lane needs BUY or SELL plus rising open interest, so those can never qualify. Show on the Lanes page how many sightings reach each step (sighted, side known, open interest rose, extreme, entered) so a quiet flow lane is explained, not guessed. Changing the qualifying rule needs a new lane id (FL1).
 
 0000000. **Capital plan lanes (owner, 2026-11-28).** Plan: https://claude.ai/artifact/GnYyVRc5TaVxJDTY3bvYjp. Lane 1, the
@@ -151,6 +154,7 @@ Existing items, in order:
 
 ## Done
 
+* **The IBKR budget counts what IBKR really receives** (owner 2026-12-01: "we're reaching our limits consistently"). Every option chain counted as one request even when the feed answered it from its cache, so the main account's 20-name watchlist alone used 40 of 50 and the scanner was held to Yahoo while IBKR had received about 10 of its 60. Now the tiers are checked against the feed's real historical count, cached answers are never held, daily bars are kept for the whole session (refreshed every 2 hours while open, once after each close) and on disk across restarts, and the Desk's Data feed panel shows "IBKR history requests in the last 10 min: N of 60".
 * **A failed lane entry is retried, not dropped** (errorfix 2026-11-30, owner: "Still so many errors"): swing bars and flow sightings were marked done before the entry was tried, so one chain timeout or unverified quote silenced `swing-options-aggr` and `flow-options`. Now only a signal-free bar or an opened trade finishes one; capped flow sightings wait for the next check.
 * **A quiet check no longer erases the lane check that explains a quiet lane** (errorfix 2026-11-30): swing lanes decide once per daily bar, so the hourly checks after the decision overwrote its skips and errors with an empty "last check" (`swing-options-aggr`, 5 quiet sessions, showed nothing). Each lane now also keeps `last_tried` (the last check that opened, closed, skipped or failed something), shown on the Options page and in `/api/optlanes`. Still open: per-session skip history (see the open question below).
 * **A trade in today's session clears the no-trade alarm at once** (errorfix 2026-11-30, owner in conversation: "Errors are still there"): lanes that traded in the morning still read "10+" because only completed sessions were checked for entries.

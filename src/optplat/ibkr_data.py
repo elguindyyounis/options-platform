@@ -105,6 +105,12 @@ def tier_of(caller: str) -> str:
     return "lanes" if head in _LANE_CALLERS else "research" if head in _RESEARCH_CALLERS else "trade"
 
 
+def _declared(transport, attr: str, default: int) -> int:
+    """A share a transport declares for itself (a positive int no larger than IBKR's 60), else the default."""
+    v = getattr(transport, attr, None)
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 < v <= 60 else default
+
+
 class BudgetHeld(RuntimeError):
     """Not sent: the platform's share of the shared bar budget is used. Nothing was asked of the service."""
 
@@ -140,6 +146,15 @@ class IBKRDataProvider(MarketDataProvider):
         self._intraday: dict[str, tuple[int, list[IntradayBar]]] = {}
         self._intraday_fetches: deque[datetime] = deque()
         self._budgeted: deque[datetime] = deque()  # every budgeted request this platform sent, for the tiers above
+        # A transport that knows its own cost (the platform's own feed) says whether a request would reach IBKR
+        # (``would_spend``) and how many historical requests it really sent (``historical_used``). The tiers are then
+        # checked against IBKR's real count, and a cached answer is never held. Before 2026-12-01 every chain counted as
+        # one request, so the main account's 20-name watchlist alone used 40 of 50 while IBKR saw about 10.
+        self._real_cost = (getattr(transport, 'counts_real_cost', False) is True
+                           and callable(getattr(transport, 'would_spend', None))
+                           and callable(getattr(transport, 'historical_used', None)))
+        self.intraday_share = _declared(transport, 'intraday_share', INTRADAY_SHARE)
+        self.daily_budget = _declared(transport, 'daily_budget', DAILY_BUDGET)
         own = getattr(transport, 'budget_limits', None)
         self.tier_limits = dict(own) if isinstance(own, dict) and set(own) == set(TIER_LIMITS) else dict(TIER_LIMITS)
         if not self.tier_limits['research'] < self.tier_limits['lanes'] < self.tier_limits['trade']:
@@ -149,13 +164,15 @@ class IBKRDataProvider(MarketDataProvider):
         """Every service request goes through here so the platform can see what it spends (display only)."""
         kind = _KIND.get(resource) or ('bars_5min' if (params or {}).get('interval') == '5 mins' else 'bars_daily')
         caller, outcome = _caller(), 'ok'
-        if kind in _BUDGETED:
+        if kind in _BUDGETED and self._real_cost and not self._spends(resource, params):
+            kind = f'{kind}_cached'     # answered from the feed's cache: costs IBKR nothing, so never held or counted
+        elif kind in _BUDGETED:
             now = self._clock()
             tier = tier_of(caller)
             with self._usage_lock:
                 while self._budgeted and (now - self._budgeted[0]).total_seconds() > USAGE_WINDOW_S:
                     self._budgeted.popleft()
-                used, limit = len(self._budgeted), self.tier_limits[tier]
+                used, limit = self._used(), self.tier_limits[tier]
                 if used >= limit:
                     self._usage.append((now, f'{kind}_held', caller, f'held: {tier} share used'))
                     raise BudgetHeld(f'platform IBKR budget held for {tier} ({used}/{limit} per 10 min)')
@@ -168,6 +185,23 @@ class IBKRDataProvider(MarketDataProvider):
         finally:
             with self._usage_lock:
                 self._usage.append((self._clock(), kind, caller, outcome))
+
+    def _spends(self, resource: str, params=None) -> bool:
+        if not self._real_cost:
+            return True
+        try:
+            return bool(self._request.would_spend(resource, params))
+        except Exception:  # noqa: BLE001 - unknown cost counts as a cost
+            return True
+
+    def _used(self) -> int:
+        """Requests counted against the tiers in the window: IBKR's real count when the transport reports it."""
+        if self._real_cost:
+            try:
+                return int(self._request.historical_used())
+            except Exception:  # noqa: BLE001 - fall back to this platform's own tally
+                pass
+        return len(self._budgeted)
 
     def usage(self) -> dict:
         """What this platform asked the shared service for in the last 10 minutes, by caller and kind.
@@ -186,12 +220,17 @@ class IBKRDataProvider(MarketDataProvider):
                 refused[outcome] = refused.get(outcome, 0) + 1
         return {'window_s': USAGE_WINDOW_S, 'sent': len(rows),
                 'budgeted_sent': sum(1 for u in rows if u[1] in _BUDGETED),
-                'intraday_share': {'per_window': INTRADAY_SHARE, 'core': list(INTRADAY_CORE)},
+                'cached': sum(1 for u in rows if u[1].endswith('_cached')),
+                'ibkr_historical_used': self._used() if self._real_cost else None,
+                'counts_real_ibkr_cost': self._real_cost,
+                'intraday_share': {'per_window': self.intraday_share, 'core': list(INTRADAY_CORE)},
                 'tiers': {'limits': dict(self.tier_limits), 'budget': self.tier_limits['trade'],
                           'by_tier': {t: sum(n for c, kinds in by_caller.items() if tier_of(c) == t
                                              for k, n in kinds.items() if k in _BUDGETED) for t in self.tier_limits}},
                 'by_caller': by_caller, 'refused': refused,
-                'note': 'requests sent by this platform; cache hits at the service cost nothing, so this is an upper bound'}
+                'note': ('tiers are checked against the historical requests IBKR really received; cached chains and bars cost '
+                         'nothing' if self._real_cost else
+                         'requests sent by this platform; cache hits at the service cost nothing, so this is an upper bound')}
 
     def health(self):
         try:
@@ -300,12 +339,15 @@ class IBKRDataProvider(MarketDataProvider):
             if not s or not s[0].isalpha():
                 continue
             hit = self._daily.get(s)
-            if hit and hit[0] == today and now - hit[1] <= timedelta(seconds=DAILY_TTL_S):
+            # With a cost-aware transport its cache is the one to trust (it knows when a session closed); here only the
+            # requests that really reach IBKR count against the daily budget.
+            if not self._real_cost and hit and hit[0] == today and now - hit[1] <= timedelta(seconds=DAILY_TTL_S):
                 out[s] = hit[2]
                 continue
-            if len(self._fetches) >= DAILY_BUDGET:
-                continue
-            self._fetches.append(now)
+            if self._spends('history', {'symbol': s}):
+                if len(self._fetches) >= self.daily_budget:
+                    continue
+                self._fetches.append(now)
             try:
                 bars = [Bar(date.fromisoformat(b['timestamp'][:10]), b['close'], b['volume'])
                         for b in self._call('history', {'symbol': s})['bars']]
@@ -329,10 +371,10 @@ class IBKRDataProvider(MarketDataProvider):
             while self._intraday_fetches and (now - self._intraday_fetches[0]).total_seconds() > USAGE_WINDOW_S:
                 self._intraday_fetches.popleft()
             used = len(self._intraday_fetches)
-            limit = INTRADAY_SHARE if symbol in INTRADAY_CORE else INTRADAY_SHARE // 2
+            limit = self.intraday_share if symbol in INTRADAY_CORE else self.intraday_share // 2
             if used >= limit:
                 self._usage.append((now, 'bars_5min_held', _caller(), 'held: platform share used'))
-                raise BudgetHeld(f'platform share of IBKR 5-minute bars used ({used}/{INTRADAY_SHARE} per 10 min)')
+                raise BudgetHeld(f'platform share of IBKR 5-minute bars used ({used}/{self.intraday_share} per 10 min)')
             self._intraday_fetches.append(now)
         raw = self._call('history', {'symbol': symbol, 'interval': '5 mins'})
         bars = [IntradayBar(datetime.fromisoformat(b['timestamp']).astimezone(timezone.utc),
