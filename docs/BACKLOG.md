@@ -135,7 +135,7 @@ Existing items, in order:
 
 * From the outside-repository review (`docs/EXTERNAL_REPOS_2026-11-27.md`): a seeded random-entry null row in exit replay and
   lane results; TRA's typed-judge pattern if a news source is chosen; Cboe chains as a quote cross-check (owner: data source);
-  resting stop/target orders at IBKR paper (owner: order types under hard rule 1); swing-lane "reason to buy" hypotheses
+  resting stop/target orders at IBKR paper (owner: order types under hard rule 1; taken off the critical path 2026-12-01: they would protect only the IBKR copy of the main account, not the simulated lanes, and would disagree with the simulator's record; revisit for live trading); swing-lane "reason to buy" hypotheses
   (relative strength, volatility contraction), registered before use.
 
 * Recorder storage: snapshots are about 20 KB of JSON each. At the default 5-minute interval and two
@@ -154,6 +154,8 @@ Existing items, in order:
 
 ## Done
 
+* **End-to-end test for the $1,000 account** (owner critical path 2026-11-30): `tests/test_e2e_small_account.py` drives the engine's own lane call (not forced, market hours enforced) through an entry, a target exit, the account report over the API and the no-trade alarm. Removing the $1,000 lane from the lane step makes it fail.
+* **Mac stays awake around market hours** (owner 2026-11-30, critical path item 1): `keepawake.py` renews a 3-minute `caffeinate -i -s` hold every minute while the loop runs, from 90 minutes before the open to the close on trading days. Managed Mac install only; off with `OPTPLAT_KEEP_AWAKE=0`. State in the loop status (`keep_awake`). Limits: a closed lid still sleeps; a Mac already asleep before the window is not woken (optional owner command: `sudo pmset repeat wakeorpoweron MTWRF 20:00:00`).
 * **The IBKR budget counts what IBKR really receives** (owner 2026-12-01: "we're reaching our limits consistently"). Every option chain counted as one request even when the feed answered it from its cache, so the main account's 20-name watchlist alone used 40 of 50 and the scanner was held to Yahoo while IBKR had received about 10 of its 60. Now the tiers are checked against the feed's real historical count, cached answers are never held, daily bars are kept for the whole session (refreshed every 2 hours while open, once after each close) and on disk across restarts, and the Desk's Data feed panel shows "IBKR history requests in the last 10 min: N of 60".
 * **A failed lane entry is retried, not dropped** (errorfix 2026-11-30, owner: "Still so many errors"): swing bars and flow sightings were marked done before the entry was tried, so one chain timeout or unverified quote silenced `swing-options-aggr` and `flow-options`. Now only a signal-free bar or an opened trade finishes one; capped flow sightings wait for the next check.
 * **A quiet check no longer erases the lane check that explains a quiet lane** (errorfix 2026-11-30): swing lanes decide once per daily bar, so the hourly checks after the decision overwrote its skips and errors with an empty "last check" (`swing-options-aggr`, 5 quiet sessions, showed nothing). Each lane now also keeps `last_tried` (the last check that opened, closed, skipped or failed something), shown on the Options page and in `/api/optlanes`. Still open: per-session skip history (see the open question below).

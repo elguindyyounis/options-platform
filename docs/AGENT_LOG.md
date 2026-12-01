@@ -1492,6 +1492,16 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Seen: `shortterm-options-base` made its first trade today (SPY); Backlog question updated.
 * Verified: `python -m pytest -q` 1145 passed; the new test fails on the old code. Not verified: on the Mac until the owner updates. Merge: see PR.
 
+## 2026-12-01 (owner conversation): end-to-end test for the $1,000 account
+* Why: every lane step swallows exceptions, so a wiring break shows up only as a quiet day. The go-live goal rests on this lane.
+* Change: `tests/test_e2e_small_account.py`: engine switch and market hours, unforced lane call, entry of a contract of $1.00 or less, target exit after the lane's throttle, account report via `/api/small-account` after both fees, and the no-trade alarm reading the entry. Demo data, fictional.
+* Checked it bites: with the $1,000 lane's step removed from `OptionLanes.step`, the test fails.
+* Decision (owner delegated): resting stop/target orders at IBKR paper dropped from the critical path; see Ideas.
+* Verified: `python -m pytest -q` 1150 passed. Not verified: real IBKR data (the test uses the demo provider).
+## 2026-12-01 (owner conversation): keep the Mac awake around market hours
+* Why: the $1,000 lane (the go-live goal) and every other lane are simulated in the server's loop; they place no IBKR orders. If the Mac sleeps in the session, nothing enters or exits. Resting stop/target orders at IBKR paper would only protect the IBKR mirror of the main account, so that half of the item is held for the owner.
+* Change: `keepawake.py` (caffeinate hold, renewed each minute, 90 min before open to close, only while the loop runs); started in `__main__` on the managed Mac install; `keep_awake` in the loop status.
+* Verified: `python -m pytest -q` 1149 passed (4 new). Not verified: on macOS (no Mac here); a closed lid still sleeps.
 ## 2026-11-30 (scheduled error check, unattended): keep the lane check that tried something
 
 * Errors read at ~17:40 UTC (build 2c0712e, before #139): 7 NO_TRADES items. Five clear once the Mac runs #139 (they traded today).
