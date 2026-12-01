@@ -17,7 +17,7 @@ Fixed before any result (2026-12-02):
 * **Pass (CANDIDATE)**, all of: holdout has at least ``MIN_HOLDOUT_TRADES`` trades on ``MIN_HOLDOUT_DAYS`` days; holdout
   mean net move beats the options cost bar (``option_hurdle_pct``: spread plus time decay for the hold, in underlying
   terms); holdout profit factor above 1.1; the whole sample still positive without its three best trades; and the setup
-  beats ``REPEATS`` random entries (same symbols, direction, exits and count, random bars 10:00-15:00) with p under
+  beats enough random entries (``repeats_for``: at least 4/alpha runs) (same symbols, direction, exits and count, random bars 10:00-15:00) with p under
   0.05 divided by the number of setup-directions tried (Bonferroni).
 * **Published strategies** (``PUBLISHED``, added 2026-12-02 before the first real run, owner: "we shouldn't be
   reinventing the wheel"): the 5-minute opening-range breakout (Zarattini & Aziz 2023) and the noise-area intraday
@@ -48,7 +48,8 @@ HOLDOUT_FRACTION = 0.30
 MIN_HOLDOUT_TRADES = 20
 MIN_HOLDOUT_DAYS = 8
 MIN_PF_HOLDOUT = 1.1
-REPEATS = 200
+REPEATS = 200                   # minimum; evaluate() raises it so the smallest possible p-value is under the bar
+P_RESOLUTION = 4                # random runs per unit of 1/alpha: with alpha 0.0028, at least 1,440 runs
 ALPHA = 0.05
 # Options cost bars, in % of the underlying: a near-the-money option's round-trip spread (fixed part) plus its time decay
 # while held (per hour). Rough, declared, not fitted. 0-2 days to expiry: decay about 0.05-0.1% of the underlying an hour,
@@ -428,7 +429,16 @@ def summarize(trades: Sequence[dict[str, Any]]) -> dict[str, Any]:
             "mean_minutes": round(sum(t["bars"] for t in trades) / n * 5, 1) if n else None}
 
 
-def random_baseline(by_symbol: dict[str, list[Day]], st: Setup, mine: Sequence[dict[str, Any]], seed: int) -> dict[str, Any]:
+def repeats_for(alpha: float) -> int:
+    """Random runs needed so a setup that beats every run gets p = 1/(n+1), well under ``alpha``.
+
+    Fixed 2026-12-02 after the first real run: 200 runs gave a smallest possible p of 0.005, above the Bonferroni bar of
+    0.0028, so no setup could pass whatever its result. The bar itself (alpha) is unchanged."""
+    return max(REPEATS, math.ceil(P_RESOLUTION / alpha))
+
+
+def random_baseline(by_symbol: dict[str, list[Day]], st: Setup, mine: Sequence[dict[str, Any]], seed: int,
+                    repeats: int = REPEATS) -> dict[str, Any]:
     """The setup's trades against chance. ``timing`` null: as many random entries per symbol and direction at random bars
     10:00-15:00, same exits. ``direction`` null: the same entries and exits with a coin-flip direction."""
     if not mine:
@@ -437,7 +447,7 @@ def random_baseline(by_symbol: dict[str, list[Day]], st: Setup, mine: Sequence[d
         days = {(s, d.day): d for s, ds in by_symbol.items() for d in ds}
         ctxs = {s: context_for(ds, st) for s, ds in by_symbol.items()}
         rng, means = random.Random(seed), []
-        for _ in range(REPEATS):
+        for _ in range(repeats):
             rets = []
             for t in mine:
                 tr = simulate(days[(t["symbol"], t["day"])], t["i"], rng.choice((1, -1)), st, ctxs[t["symbol"]])
@@ -445,15 +455,15 @@ def random_baseline(by_symbol: dict[str, list[Day]], st: Setup, mine: Sequence[d
                     rets.append(tr["ret_pct"])
             means.append(sum(rets) / len(rets) if rets else 0.0)
         mine_mean = sum(t["ret_pct"] for t in mine) / len(mine)
-        return {"repeats": REPEATS, "null": "direction", "mean_pct": round(sum(means) / len(means), 4),
-                "p_value": round((1 + sum(m >= mine_mean for m in means)) / (REPEATS + 1), 4)}
+        return {"repeats": repeats, "null": "direction", "mean_pct": round(sum(means) / len(means), 4),
+                "p_value": round((1 + sum(m >= mine_mean for m in means)) / (repeats + 1), 5)}
     need: dict[tuple[str, int], int] = {}
     for t in mine:
         need[(t["symbol"], t["side"])] = need.get((t["symbol"], t["side"]), 0) + 1
     slots = {s: [(d, i) for d in days for i in range(len(d.bars)) if _in_window(d, i) and d.atr[i]] for s, days in by_symbol.items()}
     ctxs = {s: context_for(ds, st) for s, ds in by_symbol.items()}
     rng, means = random.Random(seed), []
-    for _ in range(REPEATS):
+    for _ in range(repeats):
         rets = []
         for (sym, side), k in need.items():
             pool = slots.get(sym) or []
@@ -463,8 +473,8 @@ def random_baseline(by_symbol: dict[str, list[Day]], st: Setup, mine: Sequence[d
                     rets.append(tr["ret_pct"])
         means.append(sum(rets) / len(rets) if rets else 0.0)
     mine_mean = sum(t["ret_pct"] for t in mine) / len(mine)
-    return {"repeats": REPEATS, "null": "timing", "mean_pct": round(sum(means) / len(means), 4),
-            "p_value": round((1 + sum(m >= mine_mean for m in means)) / (REPEATS + 1), 4)}
+    return {"repeats": repeats, "null": "timing", "mean_pct": round(sum(means) / len(means), 4),
+            "p_value": round((1 + sum(m >= mine_mean for m in means)) / (repeats + 1), 5)}
 
 
 def evaluate(bars: dict[str, Sequence[IntradayBar]], fictional: bool, setups: Optional[Sequence[Setup]] = None) -> dict[str, Any]:
@@ -485,7 +495,7 @@ def evaluate(bars: dict[str, Sequence[IntradayBar]], fictional: bool, setups: Op
             choose = [t for t in tr if split and t["day"] < split]
             hold = [t for t in tr if split and t["day"] >= split]
             a, c, h = summarize(tr), summarize(choose), summarize(hold)
-            base = random_baseline(names, st, hold, seed=7000 + 2 * n + g)
+            base = random_baseline(names, st, hold, seed=7000 + 2 * n + g, repeats=repeats_for(alpha))
             bars_ = h["mean_hurdles_pct"] or {}
             instrument = min(bars_, key=bars_.get) if bars_ else None
             why = []
@@ -511,7 +521,7 @@ def evaluate(bars: dict[str, Sequence[IntradayBar]], fictional: bool, setups: Op
     return {"fictional": fictional, "generated_at": utcnow().isoformat(), "symbols": sorted(by_symbol),
             "sessions": len(all_days), "from": all_days[0].isoformat() if all_days else None,
             "to": all_days[-1].isoformat() if all_days else None, "holdout_from": split.isoformat() if split else None,
-            "tried": tried, "alpha_per_setup": round(alpha, 5), "candidates": sum(r["verdict"] == "CANDIDATE" for r in results),
+            "tried": tried, "alpha_per_setup": round(alpha, 5), "random_runs": repeats_for(alpha), "candidates": sum(r["verdict"] == "CANDIDATE" for r in results),
             "results": results,
             "note": ("FICTIONAL data: these numbers mean nothing. " if fictional else "") +
                     "Underlying 5-minute bars, not option fills; the options cost bar is a declared rough estimate. "
