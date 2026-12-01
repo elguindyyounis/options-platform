@@ -487,3 +487,54 @@ def test_names_left_out_by_the_daily_budget_are_labelled_as_such_not_as_missing_
     fb._record = lambda *a: fb._records.append(a)
     fb.daily_bars([f"M{i}" for i in range(OwnIBKRFeed.daily_budget + 1)], completed_only=True)
     assert {why for _, why in fb._notes} == {"IBKR daily-bar budget used this round"}
+
+
+# ---- 2026-12-02: quotes are streamed briefly instead of waiting ~11 s for IBKR to close a snapshot -----------------------
+
+class Streaming(FakeIB):
+    """Bid/ask arrive at once; IBKR's snapshot path is slow (counted here). ``silent`` strikes never quote."""
+
+    def __init__(self, silent=()):
+        super().__init__()
+        self.silent, self.subs, self.cancelled, self.snapshot_calls = set(silent), [], [], 0
+
+    def reqMktData(self, c, generic="", snapshot=False, regulatory=False):
+        self.subs.append(c)
+        if c.secType == "STK":
+            return SimpleNamespace(marketPrice=lambda: 100.4, bid=100.3, ask=100.5, marketDataType=1)
+        if getattr(c, "strike", None) in self.silent:
+            return SimpleNamespace(bid=float("nan"), ask=float("nan"), last=None, volume=None, marketDataType=1,
+                                   modelGreeks=None)
+        return SimpleNamespace(bid=self.bid, ask=self.ask, last=1.05, volume=50, marketDataType=self.mdt,
+                               modelGreeks=SimpleNamespace(impliedVol=0.3))
+
+    def cancelMktData(self, c):
+        self.cancelled.append(c)
+
+    async def reqTickersAsync(self, *contracts):
+        self.snapshot_calls += 1
+        return await super().reqTickersAsync(*contracts)
+
+
+def test_a_chain_is_streamed_briefly_and_every_line_is_released():
+    import time as _t
+    ib = Streaming()
+    start = _t.monotonic()
+    snap = make(ib).snapshot("SPY", 7, 730, 4)
+    assert _t.monotonic() - start < 1.0                          # no ~11 s snapshot wait
+    assert ib.snapshot_calls == 0 and len(ib.cancelled) == len(ib.subs) > 1
+    assert snap["rows"] and all(r["status"] == "LIVE_UNVERIFIED" for r in snap["rows"])
+
+
+def test_a_contract_that_does_not_quote_in_time_falls_back_to_the_snapshot_request():
+    from optplat import ibkr_feed
+    ib = Streaming(silent={100.0})
+    old = ibkr_feed.STREAM_WAIT_S
+    ibkr_feed.STREAM_WAIT_S = 0.3
+    try:
+        snap = make(ib).snapshot("SPY", 7, 730, 4)
+    finally:
+        ibkr_feed.STREAM_WAIT_S = old
+    assert ib.snapshot_calls == 1                                 # only the silent ones were asked again
+    assert all(r["bid"] == ib.bid for r in snap["rows"])          # the fallback filled them
+    assert len(ib.cancelled) == len(ib.subs)

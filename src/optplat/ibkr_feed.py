@@ -47,6 +47,43 @@ TARGET_DTES = (14, 35, 70, 180)
 STRIKES_PER_EXPIRY = 3
 STRIKE_CANDIDATES = 12        # nearest union strikes tried per expiry (each a cached one-contract check)
 INTRADAY_TTL_S, CHAIN_TTL_S, STRIKES_TTL_S = 60, 3600, 3600
+STREAM_WAIT_S = 3.0           # longest a brief quote stream waits for every bid and ask (then the snapshot fallback)
+STREAM_GREEKS_S = 1.5         # once quotes are in, how long an option may still wait for IBKR's model greeks (IV)
+STREAM_BATCH = 40             # contracts streamed at once (IBKR allows ~100 market data lines per session)
+
+
+def _finite(v: Any) -> bool:
+    try:
+        return v is not None and math.isfinite(float(v))
+    except (TypeError, ValueError):
+        return False
+
+
+def _has_quote(t: Any) -> bool:
+    return t is not None and _finite(getattr(t, "bid", None)) and _finite(getattr(t, "ask", None))
+
+
+async def _stream_quotes(ib: Any, contracts: list, wait_s: float) -> list:
+    """Subscribe, wait until every contract has a bid and an ask (options: and model greeks, briefly), unsubscribe."""
+    import asyncio
+    loop = asyncio.get_running_loop()
+    tickers = [ib.reqMktData(c, "", False, False) for c in contracts]
+    start = loop.time()
+    try:
+        while loop.time() - start < wait_s:
+            quoted = all(_has_quote(t) for t in tickers)
+            greeks = all(getattr(c, "secType", "") != "OPT" or getattr(t, "modelGreeks", None) is not None
+                         for c, t in zip(contracts, tickers))
+            if quoted and (greeks or loop.time() - start >= STREAM_GREEKS_S):
+                break
+            await asyncio.sleep(0.1)
+    finally:
+        for c in contracts:
+            try:
+                ib.cancelMktData(c)
+            except Exception:  # noqa: BLE001 - a line that is already gone
+                pass
+    return tickers
 # Daily bars only change once a day. A year of them is kept until a session closes (then fetched once more for the final
 # bar), and refreshed at most every DAILY_SESSION_REFRESH_S while the market is open (today's bar is still forming).
 # They are also kept on disk (OPTPLAT_IBKR_CACHE_DIR), so a restart does not fetch every name again.
@@ -362,10 +399,31 @@ class OwnIBKRFeed:
                 "received_at": now.isoformat() if live else None}
 
     def _tickers(self, contracts: list) -> list:
+        """Quotes for these contracts, in order. Streams them briefly (2026-12-02): IBKR closes a snapshot request only
+        after ~11 s even when bid and ask arrived at once, so a chain took two of those (spot, then options) and a
+        20-name cycle 5-11 minutes. Anything still without a bid and ask after STREAM_WAIT_S falls back to the old
+        snapshot request, so a quote is never worse than before."""
         ib = self._session()
-        out = []
-        for i in range(0, len(contracts), 50):
-            out += list(self._run(ib.reqTickersAsync, *contracts[i:i + 50], _timeout=FEED_CALL_TIMEOUT_S) or [])
+        out: list = []
+        for i in range(0, len(contracts), STREAM_BATCH):
+            batch = contracts[i:i + STREAM_BATCH]
+            got = None
+            if callable(getattr(ib, "reqMktData", None)) and callable(getattr(ib, "cancelMktData", None)):
+                try:
+                    got = list(self._run(_stream_quotes, ib, batch, STREAM_WAIT_S, _timeout=FEED_CALL_TIMEOUT_S))
+                except FeedError:
+                    raise
+                except Exception:  # noqa: BLE001 - the snapshot below is the proven path
+                    got = None
+            if got is None or len(got) != len(batch):
+                got = list(self._run(ib.reqTickersAsync, *batch, _timeout=FEED_CALL_TIMEOUT_S) or [])
+            else:
+                missing = [j for j, t in enumerate(got) if not _has_quote(t)]
+                if missing:
+                    again = list(self._run(ib.reqTickersAsync, *[batch[j] for j in missing], _timeout=FEED_CALL_TIMEOUT_S) or [])
+                    for j, t in zip(missing, again):
+                        got[j] = t
+            out += got
         return out
 
     # ---- resources ------------------------------------------------------------------------------------------------

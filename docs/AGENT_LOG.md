@@ -1718,3 +1718,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Change: `engine.status()["cycle_in_progress_since"]`; `deploy/update.sh` runs `python -m optplat.deploy wait-cycle` just before restarting, which waits while a cycle runs (at most 10 minutes; a server that does not answer is not waited for). #161's no-restart-near-the-close window is unchanged.
 * Agent note: my own Desk reloads during the session triggered update checks; I read the API instead of reloading the page.
 * Verified: `python -m pytest -q` 1244 passed (3 new); `bash -n deploy/update.sh`. Not verified on the Mac. Merged by the agent (rule 6).
+
+## 2026-12-02 (Claude, owner conversation): quotes are streamed briefly instead of snapshot-waited
+
+* Seen live: IBKR chain snapshots took ~10-25 s each (spot, then options; IBKR closes a snapshot request after ~11 s even when bid/ask arrive at once), so a 20-name main-account cycle took ~5 minutes warm and 11 minutes cold (03:55-04:06), on a 5-minute timer.
+* Change (`ibkr_feed._tickers`): subscribe to up to 40 contracts, wait until each has a bid and an ask (options: also IBKR's model greeks, at most 1.5 s more), at most 3 s, then unsubscribe every line. Contracts still without a bid/ask fall back to the old snapshot request, so no quote is worse than before; a session without streaming uses the old path.
+* Verified: `python -m pytest -q` passes (2 new). **Not verified live** (market closed when built): watch the first cycle on the Mac — cycle length and the share of rows LIVE_UNVERIFIED should be checked at the next open.
+* Merged by the agent (owner conversation, rule 6).
