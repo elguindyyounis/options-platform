@@ -321,7 +321,11 @@
     const state = c.connected ? "IBKR connected" : "IBKR " + words(c.state || "not connected");
     const last = c.last_quote_at ? "; last live IBKR quote " + ago(c.last_quote_at) + " ago" : "";
     const err = !c.connected && c.last_error ? " (" + c.last_error + ")" : "";
-    head.textContent = state + (c.client_id ? " as client " + c.client_id : "") + err + last + (counts ? ". Newest data: " + counts + "." : ".");
+    // 2026-12-01: what IBKR really received in the last 10 minutes (its limit is 60), and how much the cache answered free.
+    const u = c.platform_usage || {};
+    const spent = typeof u.ibkr_historical_used === "number"
+      ? " IBKR history requests in the last 10 min: " + u.ibkr_historical_used + " of 60; answered from the cache: " + (u.cached || 0) + "." : "";
+    head.textContent = state + (c.client_id ? " as client " + c.client_id : "") + err + last + (counts ? ". Newest data: " + counts + "." : ".") + spent;
     const kind = { chain: "Option chain", daily_bars: "Daily bars", intraday_bars: "5-min bars" };
     table(host, [
       { label: "Data", get: (r) => kind[r.kind] || r.kind },
@@ -860,6 +864,9 @@
   function decisionVerdict(d) {
     const disp = String((d && d.disposition) || ""), kind = String((d && d.kind) || "");
     if (kind === "EXIT") return /FILLED|SUBMITTED/.test(disp) ? { id: "exit", text: "Exit placed (paper)" } : { id: "skipped", text: "Exit not placed" };
+    // D1, the single decider, runs in shadow beside the committee and never changes an order. It used to read
+    // "Committee would reject", which made a trade the committee approved look like one it refused.
+    if (kind === "DECIDER") return { id: "opinion", text: "Test decider " + (disp === "WOULD_ENTER" ? "would enter" : disp === "WOULD_REJECT" ? "would reject" : "said " + (disp || "nothing")) + " (shadow test, no effect on orders)" };
     if (disp === "FILLED") return { id: "taken", text: "Taken (paper fill)" };
     if (disp === "WOULD_ENTER") return { id: "opinion", text: "Committee would enter (opinion, no order)" };
     if (disp === "WOULD_REJECT") return { id: "blocked", text: "Committee would reject" };

@@ -1486,12 +1486,31 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Owner decision 2026-11-30 (in conversation): mirror more lanes to IBKR paper and trade more on the main account. Not done here, see the agent board: mirroring short-term and challenge lanes conflicts with the risk policy every IBKR order must pass (min 7 DTE, 1% position, 15% spread), which an agent may not loosen.
 * Verified: `python -m pytest -q` 1144 passed (8 new). Not verified: live Yahoo open interest on the Mac (checked after deploy).
 
+
+## 2026-12-01 (Claude, owner conversation): movement floor for the options account; decider label
+
+* Owner, after the options account bought a TLT Feb-2027 81 call: the account should trade names that actually move. TLT was picked because every volatile name on the watchlist was "too expensive for the size cap" ($348 on $1,000) and nothing checked how much a name moves.
+* `strategy.MovementFloor` wraps the main liquid-trend rule (`__main__.MAIN_MIN_YEARLY_MOVE_PCT = 30`): a name whose last 20 daily returns annualize below 30% (about 1.9% a typical day) gets no proposal, and the Desk chip says "Moves too little ...". Unknown means no trade. A wrapper so `LiquidTrendStrategy`, the frozen baseline fingerprint and the shadow book's extra rule are unchanged. Journal lines say `liquid-trend:0.1.0+move30`. Not a risk limit and not an edge; a preference about what to trade. Checked on TradingView closes 2026-11-30: TLT 11.8% (out), SPY 32%, GLD 33%, QQQ 48%, BABA 55%, NVDA 128% (in).
+* Desk Activity: kind DECIDER (D1, shadow) read "Committee would reject" and counted as blocked. On TLT the committee voted enter (0.89) while D1 said reject (0.25), so a trade looked like it went through against the committee. Now "Test decider would reject (shadow test, no effect on orders)", grouped as an opinion.
+* Expect fewer entries: most names that pass the floor cost more than the size cap. Debit spreads are the planned fix (backlog).
+* Same PR, second commit (owner: "it should have automatically picked this up"): `strategy.TrendStrengthGate` refuses a trend trade where the last 20 days were a range. Strength = net move / path walked x sqrt(20) (BijectiveLabs TRA's regime measure; a random walk sits near 1). A call needs at least +1.0, a put -1.0 (`MAIN_MIN_TREND_STRENGTH`). TLT scored -0.38 (a range, and down) when the 20/50-day order called it an uptrend. On 2026-11-30 only NVDA (-1.42, puts) cleared it among the names checked: the account will mostly wait in this choppy market, which is the intent.
+* Verified: `python -m pytest -q` 1149 passed (6 new). Not verified: the Desk after deploy. PR #138 left open for the owner to merge: the session's merge call was refused by its permission check.
 ## 2026-11-30 (owner conversation: "Errors are still there"): no-trade alarm ignored today's trades
 * Live at 17:28 UTC (build 2c0712e): 7 NO_TRADES items, though six of those lanes had opened trades that morning (`/api/quiet` showed last_entry_day 2026-11-30 next to "10+"). `quiet_streak` only matched entries to completed sessions, and today's session is still open.
 * Fix: an entry on or after a session ends the streak there, so a trade today clears the alarm at once. Lanes with no trade (flow-options; swing-options-aggr, last entry Nov 19) still alert.
 * Seen: `shortterm-options-base` made its first trade today (SPY); Backlog question updated.
 * Verified: `python -m pytest -q` 1145 passed; the new test fails on the old code. Not verified: on the Mac until the owner updates. Merge: see PR.
 
+## 2026-12-01 (owner conversation): end-to-end test for the $1,000 account
+* Why: every lane step swallows exceptions, so a wiring break shows up only as a quiet day. The go-live goal rests on this lane.
+* Change: `tests/test_e2e_small_account.py`: engine switch and market hours, unforced lane call, entry of a contract of $1.00 or less, target exit after the lane's throttle, account report via `/api/small-account` after both fees, and the no-trade alarm reading the entry. Demo data, fictional.
+* Checked it bites: with the $1,000 lane's step removed from `OptionLanes.step`, the test fails.
+* Decision (owner delegated): resting stop/target orders at IBKR paper dropped from the critical path; see Ideas.
+* Verified: `python -m pytest -q` 1150 passed. Not verified: real IBKR data (the test uses the demo provider).
+## 2026-12-01 (owner conversation): keep the Mac awake around market hours
+* Why: the $1,000 lane (the go-live goal) and every other lane are simulated in the server's loop; they place no IBKR orders. If the Mac sleeps in the session, nothing enters or exits. Resting stop/target orders at IBKR paper would only protect the IBKR mirror of the main account, so that half of the item is held for the owner.
+* Change: `keepawake.py` (caffeinate hold, renewed each minute, 90 min before open to close, only while the loop runs); started in `__main__` on the managed Mac install; `keep_awake` in the loop status.
+* Verified: `python -m pytest -q` 1149 passed (4 new). Not verified: on macOS (no Mac here); a closed lid still sleeps.
 ## 2026-11-30 (scheduled error check, unattended): keep the lane check that tried something
 
 * Errors read at ~17:40 UTC (build 2c0712e, before #139): 7 NO_TRADES items. Five clear once the Mac runs #139 (they traded today).
@@ -1526,3 +1545,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * `optplat.feed_alarm`: during market hours, alerts after two bad checks in a row when the platform does not answer, IBKR data is not connected, or no live IBKR quote for 10 minutes; reminds hourly; says when it clears. Mac notification, plus the free ntfy app when `OPTPLAT_ALERT_NTFY_TOPIC` is set (the setup writes a random topic). Read-only.
 * Not verified: on the Mac (IBC paths, the Gateway's first-run dialogs, macOS background-item prompts). The Alerter (Codex's app) also uses port 7497; Gateway on the same port keeps it reachable.
 * Verified: `python -m pytest -q` 1154 passed (5 new); `bash -n` on the script.
+## 2026-12-01 (Claude, owner conversation): the IBKR budget counts what IBKR really receives
+
+* Owner: "we're requesting a lot of data from IBKR ... reaching our limits consistently ... check this on the desk page". Read live at 20:24 UTC: the platform had counted 28 budgeted requests (engine 20 chains, scanner held 48 times, lanes' 5-min bars held 3 times) while the feed had sent IBKR 10 historical requests. 225 of 272 newest data rows came from Yahoo.
+* Cause: the tiers (trade 50 / lanes 40 / research 24) counted every chain as one request, a rule from the Alerter's shared service. With the platform's own feed a chain only costs IBKR something when its daily bars are not cached, and they were cached only 15 minutes.
+* Change: `OwnIBKRFeed` reports `would_spend` and `historical_used`; `IBKRDataProvider` checks the tiers against that real count and never holds a cached answer (recorded as `*_cached`). Daily bars are fresh until a session close settles (16:15 New York, early closes and holidays from `market_clock`), refreshed every 2 hours while the market is open and once after the open, with today's close in a chain replaced by the live price. They are written to `ibkr_cache/` beside the database. The own feed's 5-minute-bar share is 20 (was 12) and its daily-bar budget 20 (was 15); IBKR's own limit is still enforced by the feed at 55 per 10 minutes. No risk limit, order path or verification rule changed.
+* Live, separately (owner asked "are we blocking trades?"): the main account was never held. Lane entries were stopped by IBKR verification on thin contracts (UNG, ASML, CRWD, GLD) and by the spread/open-interest filters, not by the budget. Both added to the backlog.
+* Verified: `python -m pytest -q` 1157 passed (8 new; 8 fail on the old code); `node --check` on app.js. Not verified: on the Mac against IBKR.

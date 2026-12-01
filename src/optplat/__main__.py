@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import socket
@@ -29,7 +30,15 @@ from .store import Store
 MAIN_MAX_SPREAD_PCT = 25.0
 MAIN_MIN_DTE = 21
 MAIN_MAX_DTE = 200
-from .strategy import FlowFollowStrategy, LiquidTrendStrategy
+# Owner decision 2026-12-01 (after the TLT call: "options that will only move the account forward are things that are
+# actually volatile"): the options account skips names whose last 20 days moved less than this, annualized
+# (30% a year is about 1.9% on a typical day). A preference about what to trade, not a measured edge.
+MAIN_MIN_YEARLY_MOVE_PCT = 30.0
+# Owner, same day ("it should have automatically picked this up"): a trend trade needs the last 20 days to be a trend
+# in its direction, not a range: strength (net move / path walked x sqrt 20, TRA's measure) at least 1.0. TLT scored
+# +/-0.38, down, when the 20/50-day order called it an uptrend.
+MAIN_MIN_TREND_STRENGTH = 1.0
+from .strategy import FlowFollowStrategy, LiquidTrendStrategy, MovementFloor, TrendStrengthGate
 
 
 _FRAGMENT_SAFE_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,200}")
@@ -151,7 +160,10 @@ def main() -> None:
         from .ibkr_feed import OwnIBKRFeed
 
         # Owner decision 2026-11-30: the platform's own read-only IBKR connection (client 72), never the Alerter's.
-        provider = IBKRDataProvider(transport=OwnIBKRFeed())
+        # Daily bars are kept on disk beside the database, so a restart does not fetch every name from IBKR again.
+        cache_dir = os.environ.get("OPTPLAT_IBKR_CACHE_DIR") or str(
+            Path(os.environ.get("OPTPLAT_DB", "optplat.db")).resolve().parent / "ibkr_cache")
+        provider = IBKRDataProvider(transport=OwnIBKRFeed(cache_dir=cache_dir))
         provider.name = "ibkr-platform-research-only"
         if os.environ.get("OPTPLAT_DATA_FALLBACK", "yahoo") == "yahoo":
             # Owner decision 2026-11-27: Yahoo only where IBKR has no research data; never for order quotes.
@@ -202,8 +214,10 @@ def main() -> None:
     strategies = {
         # Owner decision 2026-11-27 ("loosen the expiry window and spread limit to test today"): wider than the
         # class defaults (30-120 days, 10% spread). Remove to go back.
-        "liquid-trend": lambda: LiquidTrendStrategy(min_dte=MAIN_MIN_DTE, max_dte=MAIN_MAX_DTE,
-                                                    max_spread_pct=MAIN_MAX_SPREAD_PCT),
+        "liquid-trend": lambda: MovementFloor(TrendStrengthGate(LiquidTrendStrategy(min_dte=MAIN_MIN_DTE, max_dte=MAIN_MAX_DTE,
+                                                                                    max_spread_pct=MAIN_MAX_SPREAD_PCT),
+                                                                MAIN_MIN_TREND_STRENGTH),
+                                              MAIN_MIN_YEARLY_MOVE_PCT),
         "flow-otm": lambda: FlowFollowStrategy(mode="flagged"),
         "flow-near": lambda: FlowFollowStrategy(mode="nearer"),
     }
@@ -231,6 +245,11 @@ def main() -> None:
             sys.exit("OPTPLAT_COMMITTEE must be off, shadow or active")
         engine.set_config({"committee_mode": mode})  # saved with the other settings; the dashboard can change it later
     runner = Runner(engine)
+    if sys.platform == "darwin" and os.environ.get("OPTPLAT_MANAGED") == "1" \
+            and os.environ.get("OPTPLAT_KEEP_AWAKE", "1") != "0":
+        from .keepawake import KeepAwake
+        runner.keep_awake = KeepAwake(runner.running)  # owner 2026-11-30: Mac stays awake around market hours
+        runner.keep_awake.start()
     dashboard = f"http://127.0.0.1:{port}"
     print(f"Dashboard: {dashboard}   broker={which}   data={data}", flush=True)
     if data == "demo":

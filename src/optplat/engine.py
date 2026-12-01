@@ -1035,6 +1035,7 @@ class Runner:
         self.last_success_at: Optional[datetime] = None
         self.last_failure_at: Optional[datetime] = None
         self.consecutive_failures = 0
+        self.keep_awake: Any = None  # set by __main__ on the managed Mac install (keepawake.py)
 
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive() and not self._stop.is_set()
@@ -1076,6 +1077,7 @@ class Runner:
             "stalled": self.stalled(now),
             "last_failure_at": self.last_failure_at.isoformat() if self.last_failure_at else None,
             "consecutive_failures": self.consecutive_failures,
+            "keep_awake": self.keep_awake.status() if self.keep_awake else None,
         }
 
     def health(self) -> dict[str, Any]:
