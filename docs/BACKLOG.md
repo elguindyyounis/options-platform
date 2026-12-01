@@ -179,6 +179,7 @@ Existing items, in order:
 
 * **Intraday strategy lab** (owner 2026-12-02: backtest before paper trading): `intraday_lab.py`, 8 declared setups x long/short on 5-minute bars of the core names, holdout = last 30% of days, random-entry comparison (Bonferroni over 16), options cost bar, `GET /api/intraday-lab`, `POST /api/intraday-lab/run`. Downloads 60 days (research history only) and stores them, so history grows.
 
+* **One unpriceable held option no longer pauses every entry** (owner 2026-12-02): a thin TLT call (Feb 2027 $81, no live IBKR quote) froze the main account's entries for the whole session. With the simulator as the broker, entries go on and are sized as if that position were worth $0 (equity minus what the simulator counts it at; the open-premium cap is checked on the same $0 view). Any other broker still pauses. The position still exits only on a real quote. Error advice no longer points at the Alerter's data service.
 * **Kronos shadow forecaster + K1** (owner 2026-12-01): optional, record-only (`kronos_shadow.py`, `deploy/install_kronos.sh`, `GET /api/kronos`). Stores 5-minute bars of the short-term names (30 days) so the model has multi-day context; forecasts in a background thread; K1 pre-registered.
 
 * **Movement floor on the options account + decider label (2026-12-01).** The options account bought a TLT call

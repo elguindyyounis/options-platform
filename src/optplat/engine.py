@@ -12,7 +12,7 @@ import json
 import math
 import re
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
@@ -854,6 +854,13 @@ class TradingEngine:
             result["risk_failures"] = order.risk_failures
         return result
 
+    def _sim_mark(self, pos: Position) -> float:
+        try:
+            quote = self.manager.broker.get_quote(pos.contract)
+        except Exception:  # noqa: BLE001 - no quote: the simulator carries it at cost
+            quote = None
+        return quote.bid if quote is not None and quote.is_valid() else pos.avg_cost
+
     def _run_entries(
         self,
         cfg: EngineConfig,
@@ -874,8 +881,19 @@ class TradingEngine:
             return stop("Market closed: no new entries")
         if self.manager.kill_switch_active():
             return stop("Kill switch active: no new entries")
-        if any(item["action"] == UNOBSERVABLE for item in report["exits"]):
-            return stop("A held position cannot be priced: entries paused")
+        unpriced = {item["contract"] for item in report["exits"] if item["action"] == UNOBSERVABLE}
+        reserve = 0.0
+        if unpriced:
+            if not isinstance(self.manager.broker, SimBroker):
+                return stop("A held position cannot be priced: entries paused")
+            # Owner decision 2026-12-02: one unpriceable held option no longer pauses every entry (a thin TLT call froze
+            # the account). New entries are sized as if it were worthless, the most a bought option can lose; it still
+            # exits only on a real quote. The amount held back is what the simulator's equity counts it at (as
+            # SimBroker.get_account marks it: a valid bid, else its cost), so equity minus it values the position at $0.
+            reserve = sum(self._sim_mark(p) * p.contract.multiplier * p.quantity for p in positions
+                          if p.contract.occ_symbol.strip() in unpriced)
+            report["entries_note"] = (f"{len(unpriced)} held position(s) cannot be priced: new entries are sized as if "
+                                      f"they were worth $0 (${reserve:,.2f} held back)")
         if any(o.state is OrderState.ERROR_RECONCILE_REQUIRED for o in self.manager.list(open_only=True)):
             return stop("Unresolved orders need reconciliation: entries paused")
 
@@ -946,11 +964,16 @@ class TradingEngine:
                     }
                 )
             account = self.manager.broker.get_account()
+            if reserve:
+                account = replace(account, equity=round(account.equity - reserve, 2))
             votes = self._committee_votes(cfg, symbol, snap, proposals, positions, account, now)
             chosen = None
             declined = False
             for proposal in proposals:  # best first; take the first one that fits the size cap
                 quantity = size_quantity(account, self.manager.policy, proposal.limit_price)
+                if reserve:  # the risk check sees the simulator's equity; keep the open-premium cap on the $0 view too
+                    room = account.equity * self.manager.policy.max_total_premium_pct / 100 - account.open_premium
+                    quantity = min(quantity, max(0, math.floor(room / (proposal.limit_price * 100) + 1e-9)))
                 if quantity < 1:
                     continue
                 if cfg.committee_mode == "active":  # the committee may refuse, or take less. Never more than the cap
