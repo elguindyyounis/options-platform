@@ -3,6 +3,18 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-02 (owner conversation): the lab's random baseline could never be passed (own bug, fixed)
+
+* First real intraday-lab run on the Mac (00:57 Bangkok; 60 sessions 2026-09-08..12-01, 12 names): 0 candidates. Several
+  put setups did well in the holdout (gap-go short +0.97%/trade, PF 3.6, 22 trades; orb-30 short +0.37%, PF 2.2, 119;
+  prior-day-break short +0.13%, PF 1.47, 93) but were rejected with p = 0.005 against a bar of 0.0028.
+* Cause: 200 random runs make the smallest possible p 1/201 = 0.005, so no setup could ever clear the Bonferroni bar for
+  18 setup-directions. Fix: `repeats_for(alpha)` uses at least 4/alpha runs (1,440 here). The bar (alpha) is unchanged.
+  This criterion was changed after seeing results; it is a resolution bug, not a new bar, and is disclosed here.
+* Regression test: the smallest possible p must sit under half the bar for the full setup list. Note for the future:
+  check that every pass rule can actually be met before the first real run.
+* Merged by the agent with the owner in the conversation (rule 6).
+
 ## 2026-12-02 (owner conversation): the platform promotes and pauses its own paper lanes
 
 * Owner: "You should approve on your own to see if it works or not ... if it doesn't work fix it" and "if you're
