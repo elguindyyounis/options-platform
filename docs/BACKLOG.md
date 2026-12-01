@@ -48,6 +48,18 @@ Own data the owner provides stays out of commits and logs, and results are label
 
 ## Next up
 
+* **Debit spreads for the options account (owner, 2026-12-01).** With the movement floor (below) most volatile names
+  are "too expensive for the size cap" on $1,000, so the account may sit idle. A one-strike-wide debit spread costs a
+  fraction of the call. Build order: a simulated spread lane first (needs the multi-leg position model noted under the
+  capital plan), then an IBKR paper combo order only after the owner approves the order-path change (hard rule 1).
+* **Lane thesis and review loop (owner, 2026-12-01).** Started: `docs/LANE_PLAYBOOK.md` (thesis, evidence, pre-trade
+  checklist, repo lessons) and a weekly Lane Review scheduled task. Still open from it:
+  * "Cheapest fit" flag: when every higher-ranked name failed the size cap, the Desk says the trade was what was left.
+  * Regime gate for the swing family (TRA: trend setups only in trends); a new lane id, pre-registered.
+  * Stage and regime column per lane on the Lanes page; deflated result for the best of N lanes (Vibe-Trading).
+  * *Owner decision:* ATR-scaled stops instead of one fixed percentage (exit thresholds are the owner's).
+  * *Owner decision:* point the $1,000 options account at the short-term family (the only one with wins so far,
+    n tiny) instead of liquid-trend.
 * **Stream 5-minute bars instead of asking for them again (found 2026-12-01).** IBKR can keep a bar request open and push each new bar (`keepUpToDate`), so the core names would cost one historical request per day instead of two every 10 minutes. Needs resubscribing after the Gateway's daily restart; test on the Mac before relying on it.
 * **Verification misses on thin contracts (found live 2026-12-01).** "IBKR could not verify ... not bought" on UNG, ASML, CRWD, GLD (Jan 2027 and Dec 2026 options): IBKR's newest timestamped BID_ASK tick must be under 5 s old, and quiet contracts do not tick that often. Not a data-budget problem. Options that keep the rule: ask again once or twice a few seconds later; prefer the nearer, busier expiry. Loosening the 5 s rule is an owner decision.
 
@@ -153,6 +165,11 @@ Existing items, in order:
 * Multi-leg support is deliberately out of scope until single-leg paper results are understood.
 
 ## Done
+
+* **Movement floor on the options account + decider label (2026-12-01).** The options account bought a TLT call
+  (bond ETF, about 0.7% a day) because it was the only name that fit the $348 size cap. `MovementFloor` now skips
+  names whose last 20 days moved less than 30% a year (about 1.9% a day). The Desk no longer shows the shadow test
+  decider as "Committee would reject". `TrendStrengthGate` refuses trend trades in a 20-day range (TRA's measure).
 
 * **End-to-end test for the $1,000 account** (owner critical path 2026-11-30): `tests/test_e2e_small_account.py` drives the engine's own lane call (not forced, market hours enforced) through an entry, a target exit, the account report over the API and the no-trade alarm. Removing the $1,000 lane from the lane step makes it fail.
 * **Mac stays awake around market hours** (owner 2026-11-30, critical path item 1): `keepawake.py` renews a 3-minute `caffeinate -i -s` hold every minute while the loop runs, from 90 minutes before the open to the close on trading days. Managed Mac install only; off with `OPTPLAT_KEEP_AWAKE=0`. State in the loop status (`keep_awake`). Limits: a closed lid still sleeps; a Mac already asleep before the window is not woken (optional owner command: `sudo pmset repeat wakeorpoweron MTWRF 20:00:00`).

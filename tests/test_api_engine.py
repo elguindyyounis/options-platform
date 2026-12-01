@@ -278,7 +278,8 @@ const v=window.optplatVerdict, t=window.optplatTally;
 const L=[{kind:'ENTRY',disposition:'FILLED'},{kind:'COMMITTEE',disposition:'WOULD_ENTER'},{kind:'COMMITTEE',disposition:'WOULD_REJECT'},
  {kind:'ENTRY',disposition:'RISK_REJECTED'},{kind:'ENTRY',disposition:'NOT_CHOSEN_SIZE_CAP'},{kind:'ENTRY',disposition:'SKIPPED_HELD'},
  {kind:'EXIT',disposition:'FILLED'},{kind:'EXIT',disposition:'DEFERRED_MARKET_CLOSED'},{kind:'ENTRY',disposition:'MYSTERY'},{kind:'ENTRY'}];
-console.log(JSON.stringify({v:L.map(v),tally:t(L),none:t([])}));
+const D=[{kind:'DECIDER',disposition:'WOULD_REJECT'},{kind:'DECIDER',disposition:'WOULD_ENTER'}];
+console.log(JSON.stringify({v:L.map(v),tally:t(L),none:t([]),d:D.map(v)}));
 """
     out = json.loads(subprocess.run([node, "-e", harness, str(root / "app.js")], capture_output=True, text=True, check=True).stdout)
     ids = [x["id"] for x in out["v"]]
@@ -287,6 +288,10 @@ console.log(JSON.stringify({v:L.map(v),tally:t(L),none:t([])}));
     assert out["v"][8]["text"] == "Other: MYSTERY" and out["v"][9]["text"] == "Other: unknown"
     assert "1 taken" in out["tally"] and "1 opinion only" in out["tally"] and "2 other" in out["tally"]
     assert out["none"] == ""
+    # the shadow decider is never shown as the committee, and never as a block (TLT, 2026-11-30)
+    assert [x["id"] for x in out["d"]] == ["opinion", "opinion"]
+    assert all("Committee" not in x["text"] and "no effect on orders" in x["text"] for x in out["d"])
+    assert "would reject" in out["d"][0]["text"] and "would enter" in out["d"][1]["text"]
 
 
 def test_decision_feed_filter_groups_never_count_an_opinion_as_an_order():

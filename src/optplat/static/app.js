@@ -864,6 +864,9 @@
   function decisionVerdict(d) {
     const disp = String((d && d.disposition) || ""), kind = String((d && d.kind) || "");
     if (kind === "EXIT") return /FILLED|SUBMITTED/.test(disp) ? { id: "exit", text: "Exit placed (paper)" } : { id: "skipped", text: "Exit not placed" };
+    // D1, the single decider, runs in shadow beside the committee and never changes an order. It used to read
+    // "Committee would reject", which made a trade the committee approved look like one it refused.
+    if (kind === "DECIDER") return { id: "opinion", text: "Test decider " + (disp === "WOULD_ENTER" ? "would enter" : disp === "WOULD_REJECT" ? "would reject" : "said " + (disp || "nothing")) + " (shadow test, no effect on orders)" };
     if (disp === "FILLED") return { id: "taken", text: "Taken (paper fill)" };
     if (disp === "WOULD_ENTER") return { id: "opinion", text: "Committee would enter (opinion, no order)" };
     if (disp === "WOULD_REJECT") return { id: "blocked", text: "Committee would reject" };

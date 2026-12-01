@@ -6,9 +6,10 @@ Treat any strategy as unproven until it survives out-of-sample, cost-aware testi
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional
 
 from .marketdata import MarketSnapshot
 from .models import OptionContract, Right
@@ -264,3 +265,120 @@ class FlowFollowStrategy(Strategy):
             )
         out.sort(key=lambda p: (-p.score, p.contract.occ_symbol))
         return out
+
+
+# ---- movement floor (owner decision 2026-12-01) --------------------------------------------------------------------
+MOVE_DAYS = 20  # daily returns behind the movement floor
+
+
+def yearly_move_pct(closes: Any, days: int = MOVE_DAYS) -> Optional[float]:
+    """How much the underlying has been moving: the standard deviation of its last ``days`` daily log returns,
+    annualized (x sqrt 252), in percent. None when there are too few usable closes (callers treat None as failing)."""
+    tail = list(closes)[-(days + 1):]
+    if len(tail) < days + 1 or any(not (math.isfinite(c) and c > 0) for c in tail):
+        return None
+    rets = [math.log(b / a) for a, b in zip(tail, tail[1:])]
+    mean = sum(rets) / len(rets)
+    return math.sqrt(sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)) * math.sqrt(252) * 100
+
+
+class MovementFloor(Strategy):
+    """Wraps a strategy and skips underlyings that have been moving too little (owner, 2026-12-01, after a TLT call).
+
+    A calm name such as a long-bond ETF can drift for weeks, and the owner wants the options account in names that
+    actually move. This is a preference about WHAT to trade, not a measured edge. Written as a wrapper so the wrapped
+    strategy, the frozen baseline and its fingerprint stay exactly as they were; unknown movement means no trade."""
+
+    def __init__(self, inner: Strategy, min_yearly_move_pct: float) -> None:
+        if not (math.isfinite(min_yearly_move_pct) and 0 < min_yearly_move_pct <= 300):
+            raise ValueError("min_yearly_move_pct must be above 0 and at most 300")
+        self.inner, self.min_yearly_move_pct = inner, min_yearly_move_pct
+        self.name = inner.name
+        self.version = f"{inner.version}+move{min_yearly_move_pct:g}"  # journal lines say which rule picked a trade
+
+    def moves_too_little(self, closes: Any) -> Optional[str]:
+        """Why this name is skipped, or None when it moves enough."""
+        move, floor = yearly_move_pct(closes), self.min_yearly_move_pct
+        if move is None:
+            return f"Too few daily closes to measure how much it moves, so no trade (this account needs {floor:.0f}% a year)."
+        if move < floor:
+            return (f"Moves too little: about {move / math.sqrt(252):.1f}% on a typical day ({move:.0f}% a year) over the last "
+                    f"{MOVE_DAYS} days; this account needs {floor / math.sqrt(252):.1f}% ({floor:.0f}% a year), so no trade.")
+        return None
+
+    def propose(self, snapshot: MarketSnapshot, now: datetime) -> list[Proposal]:
+        if self.moves_too_little(snapshot.closes):
+            return []
+        move = yearly_move_pct(snapshot.closes)
+        tag = f"{self.name} {self.version}"
+        return [replace(p, rationale={**p.rationale, "strategy": tag, "yearly_move_pct": round(move, 1) if move is not None else None})
+                for p in self.inner.propose(snapshot, now)]
+
+    def explain_no_proposal(self, snapshot: MarketSnapshot, now: datetime) -> str:
+        """Display only; never used to trade."""
+        calm = self.moves_too_little(snapshot.closes)
+        if calm:
+            return calm
+        explain = getattr(self.inner, "explain_no_proposal", None)
+        return explain(snapshot, now) if callable(explain) else "No candidate."
+
+
+# ---- trend strength (owner, 2026-12-01: "it should have automatically picked this up") -----------------------------
+TREND_DAYS = 20
+
+
+def trend_strength(closes: Any, days: int = TREND_DAYS) -> Optional[float]:
+    """Net move over the last ``days`` daily steps against the path walked, scaled by sqrt(steps), so a random walk sits
+    near 1 on any window (BijectiveLabs TRA, features/price.py). Signed: positive when the window ended higher. None when
+    there are too few usable closes."""
+    tail = list(closes)[-(days + 1):]
+    if len(tail) < days + 1 or any(not (math.isfinite(c) and c > 0) for c in tail):
+        return None
+    walked = sum(abs(b - a) for a, b in zip(tail, tail[1:]))
+    if walked <= 0:
+        return 0.0
+    return (tail[-1] - tail[0]) / walked * math.sqrt(days)
+
+
+class TrendStrengthGate(Strategy):
+    """Wraps a trend strategy and refuses a trend trade where the last 20 days were a range (TRA's regime rule: a trend
+    setup in a ranging market is refused by name). A call needs the window to have ended higher with strength at least
+    ``min_strength``; a put needs the same downward. The 20/50-day average order alone let a flat TLT (strength 0.38,
+    window down) through as an "uptrend" on 2026-11-30. A check that a trend exists, not a measured edge."""
+
+    def __init__(self, inner: Strategy, min_strength: float = 1.0) -> None:
+        if not (math.isfinite(min_strength) and 0 < min_strength <= 5):
+            raise ValueError("min_strength must be above 0 and at most 5")
+        self.inner, self.min_strength = inner, min_strength
+        self.name = inner.name
+        self.version = f"{inner.version}+trend{min_strength:g}"
+
+    def _refusal(self, closes: Any, right: Right) -> Optional[str]:
+        s = trend_strength(closes)
+        if s is None:
+            return f"Too few daily closes to measure the {TREND_DAYS}-day trend, so no trade."
+        want = s if right is Right.CALL else -s
+        if want < self.min_strength:
+            shape = "a range" if abs(s) < 1 else ("a move the other way" if want < 0 else "a weak trend")
+            return (f"The last {TREND_DAYS} days were {shape} (trend strength {s:+.2f}; a {right.name.lower()} needs "
+                    f"{'+' if right is Right.CALL else '-'}{self.min_strength:.1f} or stronger), so no trend trade.")
+        return None
+
+    def propose(self, snapshot: MarketSnapshot, now: datetime) -> list[Proposal]:
+        out = []
+        s = trend_strength(snapshot.closes)
+        for p in self.inner.propose(snapshot, now):
+            if self._refusal(snapshot.closes, p.contract.right) is None:
+                out.append(replace(p, rationale={**p.rationale, "strategy": f"{self.name} {self.version}",
+                                                 "trend_strength_20d": round(s, 2) if s is not None else None}))
+        return out
+
+    def explain_no_proposal(self, snapshot: MarketSnapshot, now: datetime) -> str:
+        """Display only; never used to trade."""
+        raw = self.inner.propose(snapshot, now)
+        if raw:
+            why = self._refusal(snapshot.closes, raw[0].contract.right)
+            if why:
+                return why
+        explain = getattr(self.inner, "explain_no_proposal", None)
+        return explain(snapshot, now) if callable(explain) else "No candidate."
