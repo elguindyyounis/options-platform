@@ -322,7 +322,7 @@ class IBKRDataProvider(MarketDataProvider):
         # Both the main broker and experimental lane ledgers consume this method.
         return []
 
-    def daily_bars(self, symbols: Sequence[str], months: int = 2) -> dict[str, list[Bar]]:
+    def daily_bars(self, symbols: Sequence[str], months: int = 2, completed_only: bool = False) -> dict[str, list[Bar]]:
         """Daily stock bars for the symbols the shared budget allows; the rest are left out (no data, no entry).
 
         The service allows 30 bar requests per 10 minutes for every consumer together (IBKR's own limit is 60), and the scan
@@ -335,6 +335,8 @@ class IBKRDataProvider(MarketDataProvider):
         while self._fetches and now - self._fetches[0] > timedelta(seconds=DAILY_WINDOW_S):
             self._fetches.popleft()
         out: dict[str, list[Bar]] = {}
+        self.last_daily_held: set[str] = set()      # left out this round by the budget (not "IBKR has no bars")
+        params = {'completed_only': True} if completed_only and self._real_cost else {}
         for s in symbols:
             if not s or not s[0].isalpha():
                 continue
@@ -344,13 +346,14 @@ class IBKRDataProvider(MarketDataProvider):
             if not self._real_cost and hit and hit[0] == today and now - hit[1] <= timedelta(seconds=DAILY_TTL_S):
                 out[s] = hit[2]
                 continue
-            if self._spends('history', {'symbol': s}):
+            if self._spends('history', {'symbol': s, **params}):
                 if len(self._fetches) >= self.daily_budget:
+                    self.last_daily_held.add(s)
                     continue
                 self._fetches.append(now)
             try:
                 bars = [Bar(date.fromisoformat(b['timestamp'][:10]), b['close'], b['volume'])
-                        for b in self._call('history', {'symbol': s})['bars']]
+                        for b in self._call('history', {'symbol': s, **params})['bars']]
             except Exception:  # noqa: BLE001 - this name is unknown this round; the others still count
                 continue
             self._daily[s] = (today, now, bars)

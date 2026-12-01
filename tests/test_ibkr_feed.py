@@ -451,3 +451,39 @@ def test_a_silent_session_costs_two_timeouts_per_pause_not_one_per_symbol():
     asked = [c for c in ib.calls[start:] if c[0] == "run" and c[1] not in ("isConnected", "disconnect")]
     assert len(asked) == ibkr_feed.BREAKER_TIMEOUTS     # before: 20 timeouts of up to 40 s each, about 13 minutes
     assert feed.state == "DEGRADED"
+
+
+def test_completed_only_reads_keep_daily_bars_all_session_and_still_refresh_after_the_close():
+    """2026-12-02: the scanner's ~200 names were refetched every 2 hours in session for bars it drops anyway."""
+    ib, now = FakeIB(), [NOW]                                   # Tuesday 10:00 New York, open
+    feed = clocked(ib, now)
+    feed.history("SPY", completed_only=True)
+    now[0] = NOW + timedelta(hours=5)                          # 15:00, still open
+    assert feed.would_spend("history", {"symbol": "SPY", "completed_only": True}) is False
+    feed.history("SPY", completed_only=True)
+    assert daily_fetches(ib) == 1
+    assert feed.would_spend("history", {"symbol": "SPY"}) is True        # a partial-bar reader still refreshes
+    now[0] = datetime(2026, 12, 1, 21, 20, tzinfo=timezone.utc)          # after the close settles
+    feed.history("SPY", completed_only=True)
+    assert daily_fetches(ib) == 2
+
+
+def test_names_left_out_by_the_daily_budget_are_labelled_as_such_not_as_missing_bars():
+    from optplat.fallback_data import IBKRWithYahooFallback
+    ib, now = FakeIB(), [NOW]
+    p = IBKRDataProvider(transport=clocked(ib, now), clock=lambda: now[0])
+    names = [f"N{i}" for i in range(OwnIBKRFeed.daily_budget + 3)]
+    out = p.daily_bars(names, completed_only=True)
+    assert len(out) == OwnIBKRFeed.daily_budget and len(p.last_daily_held) == 3
+
+    class Yahoo:
+        fictional = False
+
+        def daily_bars(self, symbols, months=2):
+            return {s: [1] for s in symbols}
+    fb = IBKRWithYahooFallback.__new__(IBKRWithYahooFallback)
+    fb.primary, fb._yahoo, fb._notes, fb._records = p, (lambda: Yahoo()), [], []
+    fb._note = lambda kind, s, why: fb._notes.append((s, why))
+    fb._record = lambda *a: fb._records.append(a)
+    fb.daily_bars([f"M{i}" for i in range(OwnIBKRFeed.daily_budget + 1)], completed_only=True)
+    assert {why for _, why in fb._notes} == {"IBKR daily-bar budget used this round"}
