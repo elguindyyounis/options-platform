@@ -1725,3 +1725,15 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Change (`ibkr_feed._tickers`): subscribe to up to 40 contracts, wait until each has a bid and an ask (options: also IBKR's model greeks, at most 1.5 s more), at most 3 s, then unsubscribe every line. Contracts still without a bid/ask fall back to the old snapshot request, so no quote is worse than before; a session without streaming uses the old path.
 * Verified: `python -m pytest -q` passes (2 new). **Not verified live** (market closed when built): watch the first cycle on the Mac — cycle length and the share of rows LIVE_UNVERIFIED should be checked at the next open.
 * Merged by the agent (owner conversation, rule 6).
+
+## 2026-12-02 (Builder, scheduled): logs readable by Cowork agents (board R-20261201-1)
+
+* Dashboard not reachable from this cloud run (no link to the Mac), so /api/errors was not read; picked from the board. No open
+  Builder P1 that is not on hold for the owner (T-20261130-1/2 wait on B-20261130-3) or already covered by an open PR (#155).
+* Change: `optplat/logmirror.py`, run by `deploy/watchdog.sh` every 5 minutes, copies only an explicit allowlist of logs
+  (server, ibgateway, feedalarm, watchdog, autoupdate, update) to `~/Applications/OptionsPlatform/logs-mirror/`: newest
+  2,000 lines (last 1 MB read), the API token, ntfy topic, IBKR account ids and any secret-looking config.env value blanked,
+  folder 700 / files 600, written atomically, gitignored. Never config.env, `*.db` or backups; symlinked logs and a symlinked
+  destination are refused. Silent on success; a failure is one line in watchdog.log and never stops the watchdog checks.
+* Verified: `python -m pytest -q` 1252 passed (6 new; the watchdog test fails on the old script). Not verified on macOS:
+  that the folder appears and a Cowork session can read it; IBC's log format was not seen, so redaction there is by pattern.

@@ -23,7 +23,13 @@ if [ -f "$LOG" ] && [ "$(wc -l <"$LOG")" -gt 1000 ]; then tail -n 500 "$LOG" >"$
 exec >>"$LOG" 2>&1
 stamp() { date -u +%FT%TZ; }
 
-if [ -e "$DATA/server-paused" ]; then exit 0; fi           # the owner stopped it on purpose
+# Copy the allowlisted logs (tail-limited, secrets blanked) to $APP/logs-mirror for Cowork agents (R-20261201-1).
+# Silent on success; never stops the checks below.
+APP="${OPTPLAT_APP_DIR:-$HOME/Applications/OptionsPlatform}"
+PY="${OPTPLAT_PYTHON:-$APP/.venv/bin/python}"
+if [ -x "$PY" ]; then OPTPLAT_DATA_DIR="$DATA" OPTPLAT_APP_DIR="$APP" "$PY" -m optplat.logmirror || true; fi
+
+if [ -e "$DATA/server-paused" ]; then exit 0; fi          # the owner stopped it on purpose
 if [ -d "$DATA/update.lock" ]; then exit 0; fi             # an update is restarting it right now
 
 if ! "$LAUNCHCTL" print "$DOMAIN/$LABEL" >/dev/null 2>&1; then

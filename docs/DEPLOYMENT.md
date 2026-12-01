@@ -38,6 +38,8 @@ unloading it) and nothing loaded it again. Three changes stop that from happenin
 * `deploy/watchdog.sh` runs every 5 minutes as `com.optionsplatform.watchdog`. If the server's LaunchAgent is not loaded,
   it loads it again; if it is loaded but `/api/health` has not answered for about 30 seconds, it restarts it. It logs to
   `watchdog.log` in the data folder and does nothing while an update runs.
+  Each run it also copies the allowlisted logs, tail-limited and with secrets blanked, to `logs-mirror/` in the app
+  folder so Cowork agents can read them (`optplat.logmirror`; never config.env, the database or backups).
 * `install_mac.sh` starts the server again on the way out if it stops partway after unloading it.
 * `start-platform.command` no longer starts a second, window-bound copy when the background service is installed; it
   makes sure the service runs and opens the dashboard.
