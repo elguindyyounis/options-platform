@@ -279,8 +279,16 @@
   function renderStrip(health, status, portfolio) {
     pill("mode", health.mode + " (" + (health.broker.broker || "broker") + ")", health.mode === "PAPER" ? "ok" : "bad");
     const md = health.market_data;
-    pill("data", md ? "IBKR " + md.state + " - fills paused: BBO time unverified" : status.data_source.name + (status.data_source.fictional ? " - FICTIONAL" : ""), md || status.data_source.fictional ? "warn" : "");
-    if (md) $("data").title = "Last BBO receipt: " + (md.last_bbo_received_at || "none") + "; subscriptions " + md.active_lines + "/" + md.max_lines + ". Receipt time does not verify exchange BBO freshness.";
+    // 2026-12-02: the platform's own feed verifies every order's quote against IBKR's timestamped ticks, so nothing is
+    // paused by design; the old "fills paused: BBO time unverified" text came from the Alerter's service and was always on.
+    const own = md && md.source === "platform-own";
+    const mdText = !md ? null : own ? "IBKR " + md.state + (md.connected ? "" : " - no IBKR data")
+      : "IBKR " + md.state + " - fills paused: BBO time unverified";
+    pill("data", md ? mdText : status.data_source.name + (status.data_source.fictional ? " - FICTIONAL" : ""),
+      md ? (own && md.connected ? "ok" : "warn") : (status.data_source.fictional ? "warn" : ""));
+    if (md) $("data").title = own
+      ? "Last live IBKR quote: " + (md.last_quote_at || "none") + "; IBKR history requests in the last 10 min: " + (md.historical_sent_10min == null ? "?" : md.historical_sent_10min) + " of 60. Orders still need a verified IBKR quote."
+      : "Last BBO receipt: " + (md.last_bbo_received_at || "none") + "; subscriptions " + md.active_lines + "/" + md.max_lines + ". Receipt time does not verify exchange BBO freshness.";
     pill("market", "market " + (status.market.open ? "open" : "closed") + ": " + status.market.reason, status.market.open ? "ok" : "");
     S.killState = !!portfolio.kill_switch;
     pill("kill", S.killState ? "KILL SWITCH ON" : "kill switch off", S.killState ? "bad" : "");

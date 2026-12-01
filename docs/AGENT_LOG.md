@@ -1679,6 +1679,12 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Change: `daily_bars(..., completed_only=True)` for those three callers (`scanner.completed_daily_bars`); the own feed keeps bars fetched since the last close for the whole session for such reads, and still refetches once after the close. Readers that use today's bar (regime, snapshots) are unchanged. Budget skips are labelled "IBKR daily-bar budget used this round".
 * Verified: `python -m pytest -q` 1225 passed (3 new; they fail on the old code). Not verified live.
 * Merged by the agent (owner conversation, rule 6).
+
+## 2026-12-02 (Claude, owner conversation): the data pill tells the truth about the own feed
+
+* The Desk's top strip always said "IBKR CONNECTED - fills paused: BBO time unverified", with "subscriptions undefined/undefined". That text came from the Alerter's shared service; with the platform's own feed nothing is paused (every order is verified against IBKR's timestamped ticks).
+* Change (app.js): for the own feed the pill shows "IBKR CONNECTED" (green) or "... - no IBKR data" (amber); the tooltip shows the last live IBKR quote and history requests out of 60. The old text stays only for the old service.
+* Verified: `python -m pytest -q` 1227 passed (1 new); `node --check`. Merged by the agent (rule 6).
 ## 2026-12-02 (owner conversation): alert when a day-only trade is held past its flat time (B-20261201-3)
 
 * Cause: `_close` needs an IBKR-verified bid on IBKR data. On 2026-12-01 none came between 15:45 and the close, so short-term
