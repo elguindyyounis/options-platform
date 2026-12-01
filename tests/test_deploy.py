@@ -228,3 +228,25 @@ def test_unattended_setup_is_paper_only_keeps_the_password_out_of_sight_and_is_v
     assert 'echo "$IB_PW"' not in src and "set -x" not in src
     assert "AcceptIncomingConnectionAction=reject" in src
 
+
+
+def test_no_restart_in_the_closing_window_of_a_session():
+    """B-20261201-3: a restart at 15:45 New York left the day-only lanes unchecked until the close."""
+    from datetime import datetime, timezone
+    from optplat.market_clock import NY
+
+    def at(y, m, d, hh, mm):
+        return datetime(y, m, d, hh, mm, tzinfo=NY).astimezone(timezone.utc)
+    held = deploy.restart_held
+    assert not held(at(2026, 12, 1, 15, 29)) and held(at(2026, 12, 1, 15, 30))
+    assert held(at(2026, 12, 1, 15, 45)) and held(at(2026, 12, 1, 16, 9)) and not held(at(2026, 12, 1, 16, 10))
+    assert held(at(2026, 12, 24, 12, 45)) and not held(at(2026, 12, 24, 15, 45))     # early close at 13:00
+    assert not held(at(2026, 12, 5, 15, 45)) and not held(at(2026, 12, 25, 15, 45))  # Saturday, Christmas
+    assert not held(at(2031, 3, 4, 15, 45))                                         # no table: never blocked for good
+
+
+def test_the_updater_checks_the_closing_window_before_it_changes_anything():
+    text = (Path(deploy.ROOT) / "deploy" / "update.sh").read_text()
+    guard = text.index("restart_held()")
+    assert guard < text.index("git merge --ff-only") and guard < text.index("launchctl kickstart -k \"gui/$(id -u)/$LABEL\" \\")
+    assert "deferred\"; exit 0" in text

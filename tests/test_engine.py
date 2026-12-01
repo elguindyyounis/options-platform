@@ -617,3 +617,26 @@ def test_a_quote_really_older_than_the_limit_is_still_unobservable():
     provider.quotes_for = lambda contracts: [old]                # the refresh brings nothing newer
     provider.set_snapshot(snapshot(strike=170.0))                # and the chain no longer covers the held strike
     assert engine.run_cycle()["exits"][0]["action"] == "UNOBSERVABLE"
+
+
+def test_option_lanes_keep_running_while_an_engine_cycle_is_slow(monkeypatch):
+    """B-20261201-3: on 2026-12-01 a cold cycle after a restart ran past 15:45 and no short-term lane checked before
+    the close. The lanes now run on their own thread, so a slow cycle cannot hold up their flat-time exits."""
+    import threading
+    engine, *_ = build()
+    release, lane_steps = threading.Event(), []
+    monkeypatch.setattr(engine, "run_cycle", lambda: release.wait(5) or {})
+    monkeypatch.setattr(engine, "maybe_option_lanes", lambda force=False: lane_steps.append(time.time()))
+    monkeypatch.setattr(Runner, "LANES_EVERY_S", 0.05)
+    runner = Runner(engine)
+    runner.start()
+    try:
+        deadline = time.time() + 3
+        while len(lane_steps) < 3 and time.time() < deadline:
+            time.sleep(0.02)
+        assert len(lane_steps) >= 3 and runner.last_success_at is None   # the cycle is still running
+        assert runner.status()["lanes_thread"] is True
+    finally:
+        release.set()
+        runner.stop()
+    assert not runner.running() and runner.status()["lanes_thread"] is False

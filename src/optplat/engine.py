@@ -1110,11 +1110,17 @@ class Runner:
     """Runs engine cycles on a background thread at the configured interval."""
 
     STALL_FACTOR = 3  # no successful cycle for this many intervals means the loop is stalled
+    # The option lanes run on their own thread (board B-20261201-3, 2026-12-02). Stepped after each engine cycle, they
+    # waited for it: a cold cycle after a restart took 5-25 minutes, so on 2026-12-01 no short-term lane checked between
+    # 15:45 and the close and their trades were carried overnight. Each lane still throttles itself (RUN_EVERY) and
+    # holds its own lock, so stepping them every minute only lets them run on the cadence they were designed for.
+    LANES_EVERY_S = 60
 
     def __init__(self, engine: TradingEngine) -> None:
         self.engine = engine
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._lanes_thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
         self.last_error: Optional[str] = None
         self.started_at: Optional[datetime] = None
@@ -1135,13 +1141,16 @@ class Runner:
             self.last_success_at = None
             self._thread = threading.Thread(target=self._loop, name="optplat-runner", daemon=True)
             self._thread.start()
+            self._lanes_thread = threading.Thread(target=self._lanes_loop, name="optplat-lanes", daemon=True)
+            self._lanes_thread.start()
 
     def stop(self) -> None:
         with self._lock:
             self._stop.set()
-            thread = self._thread
-        if thread is not None:
-            thread.join(timeout=5)
+            threads = [self._thread, self._lanes_thread]
+        for thread in threads:
+            if thread is not None:
+                thread.join(timeout=5)
 
     def seconds_since_success(self, now: Optional[datetime] = None) -> Optional[int]:
         """Seconds since the last cycle that finished without raising (or since start, if none has yet)."""
@@ -1163,6 +1172,7 @@ class Runner:
             "stalled": self.stalled(now),
             "last_failure_at": self.last_failure_at.isoformat() if self.last_failure_at else None,
             "consecutive_failures": self.consecutive_failures,
+            "lanes_thread": bool(self._lanes_thread is not None and self._lanes_thread.is_alive()),
             "keep_awake": self.keep_awake.status() if self.keep_awake else None,
         }
 
@@ -1186,10 +1196,14 @@ class Runner:
                 self.engine.maybe_kronos()
                 self.engine.maybe_intraday_lab()
                 self.engine.maybe_swing()
-                self.engine.maybe_option_lanes()
                 self.engine.maybe_next_session_plan()
             except Exception as exc:  # noqa: BLE001 - keep the loop alive; the error is surfaced in status
                 self.consecutive_failures += 1
                 self.last_failure_at = self.engine.clock()
                 self.last_error = f"{type(exc).__name__}: {str(exc)[:120]}"
             self._stop.wait(self.engine.config().interval_s)
+
+    def _lanes_loop(self) -> None:
+        while not self._stop.is_set():
+            self.engine.maybe_option_lanes()   # never raises; each lane throttles itself and keeps its own lock
+            self._stop.wait(self.LANES_EVERY_S)
