@@ -1655,3 +1655,16 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Change: `optplat.feed_alarm` reads the last 200 KB of the Gateway's log; two or more of those dialogs in 30 minutes, while the market is open, alert with the cause and what to close. Read-only.
 * Account fix for the owner (cannot be done in code): only the Gateway signs in with the paper username; for the owner's own viewing, a second live username, with the paper account sharing market data from a username that is never signed in elsewhere.
 * Verified: `python -m pytest -q` 1216 passed (2 new). Not verified on the Mac.
+
+## 2026-12-02 (owner conversation): alert when a day-only trade is held past its flat time (B-20261201-3)
+
+* Cause: `_close` needs an IBKR-verified bid on IBKR data. On 2026-12-01 none came between 15:45 and the close, so short-term
+  SPY 261210C735 and META were carried overnight; the only trace was "could not verify a bid; it stays open" in a lane check.
+* Change: `flatcheck.py` finds open trades in the short-term and lab lanes 5 minutes past their flat time (at the close on
+  early-close days); `/api/errors` adds each as a P1 `NOT_FLAT_AT_CLOSE` owner alert; `feed_alarm` sends it to the Mac and the
+  phone once per trade at any hour, then an all-clear. No exit rule, flat time, fill rule or order path changed.
+* Not done (owner decision, in BACKLOG "Blocked on a human"): closing at an unverified mark, an earlier flat time, and the
+  early-close-day flat time (next 2026-12-24).
+* Verified: `python -m pytest -q` 1230 passed; the new tests fail on the old code, including a replay of the 2026-12-01 failure
+  (verify refused at 15:46, trade stays open, P1 item at 15:50). Not verified: on the Mac, or that a phone notification arrives
+  (needs OPTPLAT_ALERT_NTFY_TOPIC set).

@@ -9,6 +9,8 @@ the platform does not answer, the IBKR data connection is not connected, or no l
 STALE_QUOTE_S. A problem must be seen on two checks in a row (about 5 minutes) before it alerts, repeats every
 REMIND_S while it lasts, and sends "back to normal" once it clears. Alerts go to a Mac notification and, when
 OPTPLAT_ALERT_NTFY_TOPIC is set, to the free ntfy phone app (the message holds no account ids or secrets).
+It also warns when a day-only simulated trade is still open after its flat time (kind NOT_FLAT_AT_CLOSE in
+/api/errors, board B-20261201-3): once per trade, at any hour, and once more when none is left.
 Read-only: it changes nothing on the platform.
 """
 from __future__ import annotations
@@ -113,6 +115,22 @@ def step(state: dict[str, Any], issue: Optional[str], now: datetime) -> tuple[di
     return new, None
 
 
+def flat_step(state: dict[str, Any], items: list[dict[str, Any]]) -> tuple[dict[str, Any], Optional[str]]:
+    """Alarm state and message for day-only trades held past their flat time: each trade is announced once, and the
+    all-clear is sent once none is left. ``items`` are the NOT_FLAT_AT_CLOSE items of /api/errors."""
+    seen = set(state.get("ids") or [])
+    ids = sorted({str(i.get("trade_id")) for i in items})
+    new = [i for i in items if str(i.get("trade_id")) not in seen]
+    if new:
+        msg = ("Not flat at the close: " + "; ".join(str(i.get("error")) for i in new)
+               + ". IBKR could not verify a bid to close at. Check IB Gateway; the lane keeps trying.")
+    elif not items and seen:
+        msg = "Back to flat: no day-only trade is held past its flat time."
+    else:
+        msg = None
+    return ({"ids": ids} if ids else {}), msg
+
+
 def _get(url: str, token: str, timeout: float = 8.0) -> Optional[dict[str, Any]]:
     try:
         req = Request(url, headers={"X-API-Token": token})
@@ -147,20 +165,28 @@ def main(now: Optional[datetime] = None, get: Callable[..., Optional[dict[str, A
     token = cfg.get("OPTPLAT_API_TOKEN", "")
     status = get(base + "/api/engine/status", token)
     feed = get(base + "/api/data-feed", token) if status is not None else None
+    errors = get(base + "/api/errors", token) if status is not None else None
     path = data / "feed_alarm.json"
     try:
         state = json.loads(path.read_text())
     except (OSError, ValueError):
         state = {}
+    flat = state.pop("flat", {}) if isinstance(state, dict) else {}
     fights = login_fights(data / GATEWAY_LOG, now.astimezone().replace(tzinfo=None))
     state, msg = step(state, problem(status, feed, now, fights), now)
+    flat_msg = None
+    if errors is not None:  # not answering keeps the last flat state; the feed alarm above already says so
+        items = [i for i in (errors.get("other") or []) if isinstance(i, dict) and i.get("kind") == "NOT_FLAT_AT_CLOSE"]
+        flat, flat_msg = flat_step(flat, items)
     try:
-        path.write_text(json.dumps(state))
+        path.write_text(json.dumps({**state, "flat": flat} if flat else state))
     except OSError:
         pass
-    if msg:
-        notify(msg, cfg.get("OPTPLAT_ALERT_NTFY_TOPIC", ""))
-    return msg
+    topic = cfg.get("OPTPLAT_ALERT_NTFY_TOPIC", "")
+    for m in (msg, flat_msg):
+        if m:
+            notify(m, topic)
+    return msg or flat_msg
 
 
 if __name__ == "__main__":
