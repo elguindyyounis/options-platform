@@ -119,9 +119,9 @@ def test_score_signs_the_real_move_by_the_call_and_waits_for_the_target_bar():
 
 def test_bars_older_than_the_retention_are_dropped_relative_to_the_given_clock():
     store = Store(":memory:")
-    old = IntradayBar(DAY - timedelta(days=31), 1, 1, 1, 1, 1)
+    old = IntradayBar(DAY - timedelta(days=401), 1, 1, 1, 1, 1)
     new = IntradayBar(DAY, 1, 1, 1, 1, 1)
-    store.record_intraday_bars("SPY", [old, new], False, DAY)
+    store.record_intraday_bars("SPY", [old, new], False, DAY)  # default keeps 400 days (the intraday lab needs history)
     assert [b["ts"] for b in store.intraday_history("SPY", False)] == [DAY.isoformat()]
 
 

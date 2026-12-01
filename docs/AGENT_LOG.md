@@ -3,6 +3,22 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-02 (owner conversation): intraday strategy lab; the current rules fail a backtest
+
+* Owner: test "if you buy at this time with this strategy, are we profitable?" on price history before paper trading,
+  and look beyond EMA9/VWAP. Agreed: that should have come first.
+* Evidence first: the daily lab (`lab.py`) had never been run. Run on the Mac (12 core names, 1 year): all 4 daily long
+  setups rejected; none beat random entries. TradingView backtest of the live short-term rule (EMA9 crosses VWAP, 6
+  months of 5-minute bars, long only): SPY 133 trades +0.5%, QQQ 124 trades -4.6%, NVDA 115 trades -9.3%.
+* `intraday_lab.py`: 8 setups (control EMA9/VWAP, opening-range breakout, VWAP trend pullback, VWAP stretch reversion,
+  gap and go, gap fade, prior-day high/low break, late-day momentum), each long and short, ATR stops/targets, flat at
+  15:50, stop before target. Pass rules declared in the module docstring before any real run. Bars: stored plus a 60-day
+  download (research history only; orders and lane fills still use IBKR quotes), stored so the history grows.
+  `intraday_bars` now keeps 400 days (was 30) because the lab needs history; the Kronos test was updated to match.
+* 13 new tests, including a planted pattern that must pass and "long on up days" that must not be credited.
+  1200 tests pass. Not verified: a real run (needs the Mac); download speed and Yahoo's 5-minute limits on the Mac.
+* Merged by the agent with the owner in the conversation (owner: "we can go with what you suggested", rule 6).
+
 ## 2026-12-01 (owner conversation): Kronos shadow forecaster and K1
 
 * Owner asked whether the candlestick repo he shared (github.com/shiyu-coder/Kronos) is used: it was not. It is a
