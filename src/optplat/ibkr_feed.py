@@ -17,6 +17,7 @@ import asyncio
 import json
 import math
 import os
+import concurrent.futures
 import re
 import threading
 import time
@@ -31,6 +32,13 @@ from .market_clock import CLOSE, EARLY_CLOSE, EARLY_CLOSES, HOLIDAYS, NY, OPEN, 
 DEFAULT_FEED_CLIENT_ID = 72
 FEED_CALL_TIMEOUT_S = 40.0
 CONNECT_CALL_TIMEOUT_S = 75.0
+# Circuit breaker (2026-12-01): each call has a timeout but their sum did not, so a session that stayed connected
+# while IBKR stopped answering stretched one engine cycle to 15+ minutes and was never replaced. After this many
+# timeouts in a row the feed drops the session and fails fast for BREAKER_OPEN_S; callers use their fallback, the
+# next request after that reconnects. Fail-closed: nothing here makes data count as verified.
+BREAKER_TIMEOUTS = 2
+BREAKER_OPEN_S = 60.0
+_TIMEOUTS = (TimeoutError, concurrent.futures.TimeoutError, asyncio.TimeoutError)
 HIST_PER_10_MIN = 55          # IBKR allows 60 historical requests per 10 minutes; keep a margin
 HIST_MIN_GAP_S = 0.6
 VERIFY_MAX_AGE_S = 5.0
@@ -102,7 +110,7 @@ class OwnIBKRFeed:
             raise ValueError("IBKR paper-only port required (7497/4002)")
         if self.client_id in ALERTER_CLIENT_IDS or self.client_id == 71:
             raise ValueError(f"IBKR client id {self.client_id} is taken (Alerter, or the platform's order client 71)")
-        self._ib, self._api, self._run = ib, api, runner
+        self._ib, self._api, self._runner = ib, api, runner
         self._clock, self._mono = clock, monotonic
         self._lock = threading.RLock()
         self._cache: dict[Any, tuple[float, Any]] = {}
@@ -116,6 +124,9 @@ class OwnIBKRFeed:
         self.stage = ""
         self.last_error: Optional[str] = None
         self.last_quote_at: Optional[str] = None
+        self._timeouts_in_row = 0
+        self._breaker_until = -1e18
+        self.breaker_trips = 0
 
     # ---- transport entry point ------------------------------------------------------------------------------------
     def __call__(self, resource: str, params: Optional[dict] = None, *, timeout: float = FEED_CALL_TIMEOUT_S) -> dict:
@@ -142,13 +153,14 @@ class OwnIBKRFeed:
     # ---- session --------------------------------------------------------------------------------------------------
     def _session(self) -> Any:
         with self._lock:
+            self._refuse_while_paused()
             if self._ib is None:
                 import ib_async  # optional dependency (pip install -e .[ibkr])
                 self._api = ib_async
-                self._run = self._run or LoopThread()
-                self._ib = self._run(ib_async.IB)
-            ib, run = self._ib, self._run
-            if not run(ib.isConnected):
+                self._runner = self._runner or LoopThread()
+                self._ib = self._runner(ib_async.IB)
+            ib, run, local = self._ib, self._run, self._runner   # local: answers from ib_async's own state
+            if not local(ib.isConnected):
                 self._verified = False
                 self.state = "CONNECTING"
                 try:
@@ -162,22 +174,54 @@ class OwnIBKRFeed:
                     self.state, self.last_error = "DISCONNECTED", f"connect: {type(exc).__name__}"
                     raise FeedError(self.last_error) from exc
             if not self._verified:
-                accounts = list(run(ib.managedAccounts) or [])
+                accounts = list(local(ib.managedAccounts) or [])
                 if not accounts or not all(is_paper_account(a) for a in accounts):
-                    run(ib.disconnect)
+                    local(ib.disconnect)
                     self.state, self.last_error = "REFUSED", "session is not paper-only"
                     raise FeedError(self.last_error)
-                run(ib.reqMarketDataType, 1)
+                local(ib.reqMarketDataType, 1)
                 self._verified = True
             self.state = "CONNECTED"
             return ib
+
+    def _run(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        """Every IBKR call goes through here: refused while the breaker is open, counted when it times out."""
+        self._refuse_while_paused()
+        try:
+            out = self._runner(fn, *args, **kwargs)
+        except _TIMEOUTS:
+            self._timeouts_in_row += 1
+            if self._timeouts_in_row >= BREAKER_TIMEOUTS:
+                self._trip()
+            raise
+        self._timeouts_in_row = 0
+        return out
+
+    def _refuse_while_paused(self) -> None:
+        if self._mono() < self._breaker_until:
+            raise FeedError("IBKR not answering: requests paused for up to %ds" % int(BREAKER_OPEN_S))
+
+    def _trip(self) -> None:
+        """Drop a session that stopped answering, so the next request after the pause connects afresh."""
+        self._breaker_until = self._mono() + BREAKER_OPEN_S
+        self._timeouts_in_row = 0
+        self.breaker_trips += 1
+        self._verified = False
+        if self._ib is not None and self._runner is not None:
+            try:
+                self._runner(self._ib.disconnect, _timeout=5.0)
+            except Exception:  # noqa: BLE001 - the session is being dropped either way
+                pass
+        self.state = "DEGRADED"
+        self.last_error = f"IBKR stopped answering ({BREAKER_TIMEOUTS} timeouts in a row): reconnecting"
 
     def health(self) -> dict:
         """State only: never connects, so /api/health stays fast. Data requests open the session."""
         return {"state": self.state, "connected": self.state == "CONNECTED", "execution_eligible": False,
                 "source": "platform-own", "client_id": self.client_id, "port": self.port,
                 "last_quote_at": self.last_quote_at, "last_error": self.last_error,
-                "historical_sent_10min": self.historical_used()}
+                "historical_sent_10min": self.historical_used(), "breaker_trips": self.breaker_trips,
+                "breaker_open_s": max(0, int(self._breaker_until - self._mono()))}
 
     # ---- helpers --------------------------------------------------------------------------------------------------
     def _cached(self, key: Any, ttl: float, make: Callable[[], Any]) -> Any:
