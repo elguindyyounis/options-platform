@@ -1502,3 +1502,37 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Why: the $1,000 lane (the go-live goal) and every other lane are simulated in the server's loop; they place no IBKR orders. If the Mac sleeps in the session, nothing enters or exits. Resting stop/target orders at IBKR paper would only protect the IBKR mirror of the main account, so that half of the item is held for the owner.
 * Change: `keepawake.py` (caffeinate hold, renewed each minute, 90 min before open to close, only while the loop runs); started in `__main__` on the managed Mac install; `keep_awake` in the loop status.
 * Verified: `python -m pytest -q` 1149 passed (4 new). Not verified: on macOS (no Mac here); a closed lid still sleeps.
+## 2026-11-30 (scheduled error check, unattended): keep the lane check that tried something
+
+* Errors read at ~17:40 UTC (build 2c0712e, before #139): 7 NO_TRADES items. Five clear once the Mac runs #139 (they traded today).
+  Still quiet: `flow-options` (0 trades ever; first possible entries are today, see FL1 and the flow coverage backlog item: a
+  filter/data matter, reported, not changed) and `swing-options-aggr` (last entry Nov 19).
+* Why the aggressive swing lane is quiet could not be read: its last check was empty. Swing lanes decide once per daily bar, so the
+  hourly checks after the decision overwrite it. Its call rule is looser than the base lane's in every term, and the base lane bought
+  AXP this morning, so the aggressive lane most likely saw a signal and was stopped at contract choice or IBKR verification (both seen
+  live today on other lanes); unconfirmed.
+* Change: `_remember` also stores `optlane_last_tried:<lane>` when a check opened, closed, skipped or failed something;
+  `/api/optlanes` returns it as `last_tried`, the Options page shows it under Last check, and the private export carries the key.
+  No rule, limit, threshold or order path changed.
+* Verified: `python -m pytest -q` 1146 passed; the new test fails on the old code; `node --check` on app.js.
+  Not verified: the page in a browser, or on the Mac. (Merged later the same day, see below.)
+* Owner in conversation ~18:20 UTC ("Still so many errors", build 8508b99): two alarms left, swing-options-aggr and flow-options.
+  Found: the aggressive swing rule is looser than the base rule in every term and base bought AXP on the Nov 27 bar this morning,
+  so aggr must have had the same signal; and the scan held 20 flow sightings that qualify (open interest rose, side clear). Both
+  lanes marked the bar or sighting as done BEFORE trying to enter, so one failed entry (the own feed's chain timeouts, or IBKR
+  not verifying a thin contract's quote within 5 s, both seen live today) dropped it for good; the flow lane also dropped
+  sightings left over by its 3-entries-per-check cap.
+* Change: a swing bar is finished only when it has no signal or a trade opened (`swing_done_key`); a flow sighting only when a
+  trade opened (`flow_done_key`); a failed or capped one waits for the next check. The flow lane now also reads at most 8 chains
+  per check, like the swing lanes. New key names, so today's dropped bars and sightings get tried again once the Mac updates.
+  The last check also keeps its note ("no scan yet"). Verification, filters, sizes and limits are unchanged.
+* Verified: `python -m pytest -q` 1149 passed; the 3 new tests fail on the old code. Not verified: live on the Mac.
+* Merged by the agent on the owner's go-ahead in conversation ("Yes", "Always yes"), after CI passed and pytest passed on the branch with current `main`.
+
+## 2026-12-01 (Claude, owner conversation): the IBKR budget counts what IBKR really receives
+
+* Owner: "we're requesting a lot of data from IBKR ... reaching our limits consistently ... check this on the desk page". Read live at 20:24 UTC: the platform had counted 28 budgeted requests (engine 20 chains, scanner held 48 times, lanes' 5-min bars held 3 times) while the feed had sent IBKR 10 historical requests. 225 of 272 newest data rows came from Yahoo.
+* Cause: the tiers (trade 50 / lanes 40 / research 24) counted every chain as one request, a rule from the Alerter's shared service. With the platform's own feed a chain only costs IBKR something when its daily bars are not cached, and they were cached only 15 minutes.
+* Change: `OwnIBKRFeed` reports `would_spend` and `historical_used`; `IBKRDataProvider` checks the tiers against that real count and never holds a cached answer (recorded as `*_cached`). Daily bars are fresh until a session close settles (16:15 New York, early closes and holidays from `market_clock`), refreshed every 2 hours while the market is open and once after the open, with today's close in a chain replaced by the live price. They are written to `ibkr_cache/` beside the database. The own feed's 5-minute-bar share is 20 (was 12) and its daily-bar budget 20 (was 15); IBKR's own limit is still enforced by the feed at 55 per 10 minutes. No risk limit, order path or verification rule changed.
+* Live, separately (owner asked "are we blocking trades?"): the main account was never held. Lane entries were stopped by IBKR verification on thin contracts (UNG, ASML, CRWD, GLD) and by the spread/open-interest filters, not by the budget. Both added to the backlog.
+* Verified: `python -m pytest -q` 1157 passed (8 new; 8 fail on the old code); `node --check` on app.js. Not verified: on the Mac against IBKR.

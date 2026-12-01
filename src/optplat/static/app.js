@@ -321,7 +321,11 @@
     const state = c.connected ? "IBKR connected" : "IBKR " + words(c.state || "not connected");
     const last = c.last_quote_at ? "; last live IBKR quote " + ago(c.last_quote_at) + " ago" : "";
     const err = !c.connected && c.last_error ? " (" + c.last_error + ")" : "";
-    head.textContent = state + (c.client_id ? " as client " + c.client_id : "") + err + last + (counts ? ". Newest data: " + counts + "." : ".");
+    // 2026-12-01: what IBKR really received in the last 10 minutes (its limit is 60), and how much the cache answered free.
+    const u = c.platform_usage || {};
+    const spent = typeof u.ibkr_historical_used === "number"
+      ? " IBKR history requests in the last 10 min: " + u.ibkr_historical_used + " of 60; answered from the cache: " + (u.cached || 0) + "." : "";
+    head.textContent = state + (c.client_id ? " as client " + c.client_id : "") + err + last + (counts ? ". Newest data: " + counts + "." : ".") + spent;
     const kind = { chain: "Option chain", daily_bars: "Daily bars", intraday_bars: "5-min bars" };
     table(host, [
       { label: "Data", get: (r) => kind[r.kind] || r.kind },
@@ -1976,6 +1980,13 @@
       ck.skips.forEach((x) => lc.appendChild(el("li", "Skipped: " + x)));
       if (ck.skip_count > ck.skips.length) lc.appendChild(el("li", "and " + (ck.skip_count - ck.skips.length) + " more skipped."));
       if (!ck.errors.length && !ck.skips.length && !ck.opened && !ck.closed) lc.appendChild(el("li", "No signal met this lane's rules, so nothing was tried."));
+    }
+    const lt = lane.last_tried;
+    if (lt && (!ck || lt.at !== ck.at)) {
+      lc.appendChild(el("li", "Last time it tried something, " + lt.at.slice(0, 19).replace("T", " ") + " UTC: opened " + lt.opened + ", closed " + lt.closed + "."));
+      lt.errors.forEach((x) => lc.appendChild(el("li", "Problem: " + x, "warn")));
+      lt.skips.forEach((x) => lc.appendChild(el("li", "Skipped: " + x)));
+      if (lt.skip_count > lt.skips.length) lc.appendChild(el("li", "and " + (lt.skip_count - lt.skips.length) + " more skipped."));
     }
     const r = $("op-rules"), l = $("op-limits");
     r.replaceChildren(); l.replaceChildren();

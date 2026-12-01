@@ -212,7 +212,7 @@ def test_execution_quote_refuses_delayed_live_data():
 def test_main_uses_the_platforms_own_feed():
     from optplat import __main__ as entry
     src = inspect.getsource(entry)
-    assert "IBKRDataProvider(transport=OwnIBKRFeed())" in src and "ibkr-platform-research-only" in src
+    assert "IBKRDataProvider(transport=OwnIBKRFeed(cache_dir=cache_dir))" in src and "ibkr-platform-research-only" in src
 
 
 def test_snapshot_checks_a_few_strikes_near_spot_not_every_contract_of_an_expiry():
@@ -246,3 +246,120 @@ def test_a_failed_snapshot_names_the_step():
         feed("snapshot", {"symbol": "SPY"})
     assert feed.last_error == "snapshot (spot): TimeoutError"
 
+
+
+# ---- 2026-12-01: count what IBKR really receives; daily bars once per session, kept on disk ----------------------------
+
+def clocked(ib, now, **kw):
+    return OwnIBKRFeed(ib=ib, api=Api, runner=run_inline, clock=lambda: now[0], **kw)
+
+
+def daily_fetches(ib):
+    return sum(1 for c in ib.calls if c == ("hist", "1 day"))
+
+
+def test_daily_bars_are_kept_through_the_session_and_fetched_again_only_when_a_close_adds_a_bar():
+    ib, now = FakeIB(), [NOW]                       # Tuesday 10:00 New York, market open
+    feed = clocked(ib, now)
+    feed.history("SPY")
+    now[0] = NOW + timedelta(minutes=110)
+    feed.history("SPY")
+    assert daily_fetches(ib) == 1                   # was every 15 minutes
+    now[0] = NOW + timedelta(minutes=125)
+    feed.history("SPY")
+    assert daily_fetches(ib) == 2                   # today's bar is still forming: refreshed every 2 hours in session
+    now[0] = datetime(2026, 12, 1, 21, 5, tzinfo=timezone.utc)    # 16:05, the final bar may not be settled yet
+    feed.history("SPY")
+    assert daily_fetches(ib) == 2
+    now[0] = datetime(2026, 12, 1, 21, 20, tzinfo=timezone.utc)   # 16:20: a completed bar exists
+    feed.history("SPY")
+    assert daily_fetches(ib) == 3
+    now[0] = datetime(2026, 12, 2, 13, 0, tzinfo=timezone.utc)    # next morning, before the open: nothing new
+    feed.history("SPY")
+    assert daily_fetches(ib) == 3
+
+
+def test_a_weekend_and_a_holiday_add_no_bar():
+    from optplat.ibkr_feed import last_settled_close
+    sat = datetime(2026, 12, 5, 15, 0, tzinfo=timezone.utc)
+    assert last_settled_close(sat) == datetime(2026, 12, 4, 21, 15, tzinfo=timezone.utc)    # Friday 16:15 New York
+    christmas = datetime(2026, 12, 25, 16, 0, tzinfo=timezone.utc)
+    assert last_settled_close(christmas) == datetime(2026, 12, 24, 18, 15, tzinfo=timezone.utc)  # early close 13:00
+
+
+def test_daily_bars_survive_a_restart_on_disk(tmp_path):
+    ib, now = FakeIB(), [NOW]
+    clocked(ib, now, cache_dir=str(tmp_path)).history("SPY")
+    again = FakeIB()
+    fresh = clocked(again, now, cache_dir=str(tmp_path))
+    assert fresh.would_spend("history", {"symbol": "SPY"}) is False
+    assert len(fresh.history("SPY")["bars"]) == 30 and daily_fetches(again) == 0
+    (tmp_path / "QQQ.json").write_text("not json")
+    assert fresh.would_spend("history", {"symbol": "QQQ"}) is True          # a broken file is a miss, never an error
+    assert fresh._daily_path("../etc") is None                               # odd symbols are never used as file names
+
+
+def test_would_spend_and_historical_used_report_ibkrs_real_cost():
+    ib, now = FakeIB(), [NOW]
+    feed = clocked(ib, now)
+    assert feed.would_spend("snapshot", {"symbol": "SPY"}) is True
+    feed.snapshot("SPY", 7, 730, 4)
+    assert feed.historical_used() == 1
+    assert feed.would_spend("snapshot", {"symbol": "SPY"}) is False         # bars cached: a chain costs IBKR nothing
+    assert feed.would_spend("quotes", {}) is False and feed.would_spend("execution-quote", {}) is True
+    feed.history("SPY", "5 mins")
+    assert feed.would_spend("history", {"symbol": "SPY", "interval": "5 mins"}) is False and feed.historical_used() == 2
+
+
+def test_snapshot_uses_the_live_price_for_todays_still_forming_bar():
+    class Today(FakeIB):
+        async def reqHistoricalDataAsync(self, contract, end, duration, size, what, rth, formatDate=1):
+            self.calls.append(("hist", size))
+            return [SimpleNamespace(date=TODAY - timedelta(days=i), close=90.0, volume=1000) for i in range(30, -1, -1)]
+    snap = make(Today()).snapshot("SPY", 7, 730, 4)
+    assert snap["bars"][-1]["close"] == 100.4 and snap["bars"][-2]["close"] == 90.0
+
+
+def test_cached_chains_are_never_held_or_counted_and_tiers_use_ibkrs_real_count():
+    from unittest.mock import patch
+    from optplat.ibkr_data import BudgetHeld
+    ib, now = FakeIB(), [NOW]
+    feed = clocked(ib, now)
+    p = IBKRDataProvider(transport=feed, clock=lambda: now[0])
+    with patch("optplat.ibkr_data._caller", return_value="scanner"):
+        p.snapshot_window("SPY", 7, 730, 4)
+        for _ in range(40):                          # far more than research's 24: all answered from the cache
+            p.snapshot_window("SPY", 7, 730, 4)
+    u = p.usage()
+    assert u["counts_real_ibkr_cost"] is True and u["ibkr_historical_used"] == 1 and u["cached"] == 40
+    assert u["tiers"]["by_tier"]["research"] == 1
+    feed._hist.extend([feed._mono()] * 23)           # IBKR has now received 24 in this window
+    with patch("optplat.ibkr_data._caller", return_value="scanner"):
+        with pytest.raises(BudgetHeld):
+            p.snapshot_window("QQQ", 7, 730, 4)      # a real cost past research's share is held
+        p.snapshot_window("SPY", 7, 730, 4)          # a cached one still goes
+    with patch("optplat.ibkr_data._caller", return_value="engine"):
+        p.snapshot_window("QQQ", 7, 730, 4)          # the main account still has room
+
+
+def test_daily_bars_budget_counts_only_names_that_reach_ibkr(tmp_path):
+    ib, now = FakeIB(), [NOW]
+    names = [f"N{i}" for i in range(30)]
+    warm = clocked(FakeIB(), now, cache_dir=str(tmp_path))
+    for s in names:
+        warm.history(s)
+    p = IBKRDataProvider(transport=clocked(ib, now, cache_dir=str(tmp_path)), clock=lambda: now[0])
+    assert len(p.daily_bars(names + ["NEW1", "NEW2"])) == 32 and daily_fetches(ib) == 2
+    assert p.daily_budget == OwnIBKRFeed.daily_budget and p.intraday_share == OwnIBKRFeed.intraday_share
+
+
+def test_bars_fetched_before_the_open_are_fetched_again_once_it_opens():
+    ib, now = FakeIB(), [datetime(2026, 12, 1, 13, 30, tzinfo=timezone.utc)]   # 08:30 New York
+    feed = clocked(ib, now)
+    feed.history("SPY")
+    now[0] = datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)                  # 09:00: still closed
+    feed.history("SPY")
+    assert daily_fetches(ib) == 1
+    now[0] = datetime(2026, 12, 1, 14, 35, tzinfo=timezone.utc)                 # 09:35: today's bar now exists
+    feed.history("SPY")
+    assert daily_fetches(ib) == 2

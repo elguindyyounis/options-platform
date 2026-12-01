@@ -131,7 +131,7 @@ def _swing_option_lane(lane: ol.OptionLane, now: datetime, session: dict[str, An
     signals = []
     for sym in p.symbols:
         r = reads.get(sym)
-        if r is None or lane.store.get_state(f"optlane_bar:{p.lane}:{sym}", "") == r["day"].isoformat():
+        if r is None or lane.store.get_state(ol.swing_done_key(p.lane, sym), "") == r["day"].isoformat():
             continue                                    # no bar, or this bar was already judged in a session
         right = ol.swing_signal(r, p)
         if right:
