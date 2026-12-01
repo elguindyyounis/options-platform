@@ -3,6 +3,17 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-02 (owner conversation): forced exits close even when IBKR cannot verify the bid (B-20261201-3)
+
+* Found on the board (P1, open since 2026-12-01): short-term SPY 261210C735 and META stayed open overnight because IBKR
+  could not verify a bid at 15:45. `OptionLane._close` refused every close without a verified bid.
+* Now a forced exit (`flat_by_close`, `carried_over`, `expiry_near`) closes anyway at the unverified bid less half the
+  spread, tagged `forced_unverified_close`, and the failure is reported in the lane's errors. Optional exits (stops,
+  targets, VWAP) still wait for a verified bid. Applies to every option lane, the challenge, the $1,000 account and lab
+  lanes. Entries are unchanged (still verified only).
+* Tests: 2 new; the forced-close one fails on the old code. 1224 pass. Not verified: live at 15:45 ET on the Mac.
+* Merged by the agent with the owner in the conversation (rule 6).
+
 ## 2026-12-02 (owner conversation): the platform promotes and pauses its own paper lanes
 
 * Owner: "You should approve on your own to see if it works or not ... if it doesn't work fix it" and "if you're

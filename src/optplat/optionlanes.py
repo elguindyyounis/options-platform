@@ -40,6 +40,8 @@ from .store import Store
 
 MULTIPLIER = 100
 FEE_PER_CONTRACT = 0.65          # old flat commission; only read for trades stored before fees.py (2026-11-30)
+# Exits a lane may not postpone: holding past them breaks the lane's own rule (overnight, too near expiry).
+FORCED_EXITS = frozenset({"flat_by_close", "carried_over", "expiry_near"})
 RUN_EVERY = {"short": timedelta(seconds=120), "swing": timedelta(minutes=60), "flow": timedelta(minutes=30)}
 MAX_ENTRIES_PER_STEP = 3
 SHORT_ENTRY_TRIES = 3          # checks a short-term signal bar's failed entry is tried on before it is dropped
@@ -388,12 +390,26 @@ class OptionLane:
         if self._needs_verification() and reason != "expired_unmarked":
             o = t["open_payload"]
             q = self._verify(OptionContract(t["symbol"], date.fromisoformat(o["expiry"]), Right(o["right"]), o["strike"]), out)
-            if q is None or not q.bid > 0:
+            if (q is None or not q.bid > 0) and reason in FORCED_EXITS:
+                # B-20261201-3: a position that must not be held (end of day, carried over, near expiry) stayed open
+                # overnight because IBKR could not verify a bid at 15:45. It now closes anyway at a pessimistic price:
+                # the unverified bid minus half the spread, labelled unverified, and the failure is reported.
+                ask = info.get("ask")
+                haircut = (ask - bid) / 2 if isinstance(ask, (int, float)) and ask > bid else 0.0
+                forced = round(max(bid - haircut, 0.0), 4)
+                out["errors"].append(f"{t['symbol']}: IBKR could not verify a bid for the {reason} close; closed at the "
+                                     f"unverified bid less half the spread ({forced}) so it is not held past its rule")
+                info = {**info, "quote_verified": False, "forced_unverified_close": True, "unverified_bid": bid}
+                bid = forced
+                q = None
+            elif q is None or not q.bid > 0:
                 out["errors"].append(f"{t['symbol']}: wanted to close on {reason} but IBKR could not verify a bid; it stays open")
                 return False
-            bid = q.bid
-            info = {**info, "bid": q.bid, "ask": q.ask, "quote_verified": True, "verified_quote_at": q.as_of.isoformat(),
-                    "spread_pct": round((q.ask - q.bid) / q.ask * 100, 2) if q.ask > 0 else None}
+            else:
+                bid = q.bid
+            if q is not None:
+                info = {**info, "bid": q.bid, "ask": q.ask, "quote_verified": True, "verified_quote_at": q.as_of.isoformat(),
+                        "spread_pct": round((q.ask - q.bid) / q.ask * 100, 2) if q.ask > 0 else None}
         fees = fee_mod.option_fees(t["quantity"], bid, fee_mod.SELL)
         info = {**info, "fees_close": fees}
         info["postmortem"] = post_mortem(t, bid, reason, now, info)

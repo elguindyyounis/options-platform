@@ -177,6 +177,8 @@ Existing items, in order:
 
 ## Done
 
+* **Forced exits close without a verified bid** (B-20261201-3, P1): flat-by-close, carried-over and near-expiry closes no longer leave a position open overnight when IBKR cannot verify the bid; they close at the unverified bid less half the spread, labelled.
+
 * **Self-approving paper lanes** (owner 2026-12-02: "approve on your own ... if it doesn't work fix it"): `lab_lanes.py`. A lab CANDIDATE becomes a paper options lane at once; trades on the setup's own signal and exits; paused automatically after 20 closed trades not positive after fees, or 2 lab runs in a row that reject it. The intraday lab runs itself nightly after 16:15 New York. `GET /api/lab-lanes`. CLAUDE.md records the owner's rules (backtest first, the platform approves paper lanes, fix your own failures).
 
 * **Published SPY/QQQ strategies in the intraday lab** (owner 2026-12-02): 5-minute ORB (Zarattini & Aziz 2023) and noise-area momentum (Zarattini, Aziz & Barbon 2024), rules as published, coin-flip-direction baseline. A pass becomes a proposed SPY/QQQ options lane (owner decides).

@@ -175,3 +175,31 @@ def test_a_short_signal_is_dropped_after_its_tries_run_out():
     for _ in range(ol.SHORT_ENTRY_TRIES + 2):
         lane.step(force=True)
     assert opened(lane, prov, store) == [] and len(prov.asked) == ol.SHORT_ENTRY_TRIES
+
+
+# ---- B-20261201-3: a forced exit closes even when IBKR cannot verify a bid at that moment
+def _open_then_fail_verification():
+    state = {"ok": True}
+    lane, prov, store, box = lane_on_ibkr(lambda clock: (lambda c: Quote(c, 4.00, 4.20, clock(), VERIFIED_SOURCE, timestamp_verified=True)
+                                                       if state["ok"] else None))
+    lane.step(force=True)
+    t = opened(lane, prov, store)[0]
+    state["ok"] = False                                   # 15:45: IBKR stops verifying this contract
+    return lane, store, t, box
+
+
+def test_flat_by_close_still_closes_when_ibkr_cannot_verify_a_bid():
+    lane, store, t, box = _open_then_fail_verification()
+    out = {"closed": [], "errors": [], "verifications": []}
+    assert lane._close(t, 3.00, "flat_by_close", box[0], out, {"bid": 3.00, "ask": 3.40}) is True
+    done = store.lane_trades(lane.p.lane, True, 5)[0]
+    assert done["closed_at"] and done["exit_price"] == 2.80              # pessimistic: bid less half the spread
+    assert done["close_payload"]["forced_unverified_close"] is True and done["close_payload"]["quote_verified"] is False
+    assert any("could not verify" in e for e in out["errors"])            # reported, not hidden
+
+
+def test_an_optional_exit_still_waits_for_a_verified_bid():
+    lane, store, t, box = _open_then_fail_verification()
+    out = {"closed": [], "errors": [], "verifications": []}
+    assert lane._close(t, 3.00, "stop", box[0], out, {"bid": 3.00, "ask": 3.40}) is False
+    assert store.lane_trades(lane.p.lane, True, 5)[0]["closed_at"] is None
