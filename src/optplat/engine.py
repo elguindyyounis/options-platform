@@ -555,6 +555,36 @@ class TradingEngine:
         except Exception:  # noqa: BLE001
             return None
 
+    def maybe_intraday_lab(self) -> None:
+        """Run the intraday lab once each New York day after 16:15 (and once at start if it never ran), in the
+        background. Each run promotes or pauses paper lab lanes by its own rules (lab_lanes.py). Never raises."""
+        try:
+            import threading as _t
+            from datetime import time as _time
+
+            from . import context, intraday_lab
+            from .market_clock import NY
+
+            now = self.clock().astimezone(NY)
+            ran = self.store.get_state("intraday_lab_day", "")
+            never = not self.store.get_state("intraday_lab_latest", "")
+            if not (never or (ran != now.date().isoformat() and now.time() >= _time(16, 15))):
+                return
+            if getattr(self, "_lab_thread", None) is not None and self._lab_thread.is_alive():
+                return
+            self.store.set_state("intraday_lab_day", now.date().isoformat())
+
+            def work() -> None:
+                try:
+                    intraday_lab.run_and_store(self.store, context.CORE, self.provider.fictional)
+                except Exception as exc:  # noqa: BLE001
+                    self.store.set_state("intraday_lab_error", f"{type(exc).__name__}: {str(exc)[:160]}")
+
+            self._lab_thread = _t.Thread(target=work, name="intraday-lab-nightly", daemon=True)
+            self._lab_thread.start()
+        except Exception:  # noqa: BLE001
+            return
+
     def maybe_kronos(self) -> None:
         """Kronos shadow forecasts (K1), when switched on and the market is open. Record-only; never raises."""
         try:
@@ -1133,6 +1163,7 @@ class Runner:
                 self.engine.maybe_scan()
                 self.engine.maybe_shortterm()
                 self.engine.maybe_kronos()
+                self.engine.maybe_intraday_lab()
                 self.engine.maybe_swing()
                 self.engine.maybe_option_lanes()
                 self.engine.maybe_next_session_plan()

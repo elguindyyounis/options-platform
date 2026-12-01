@@ -44,6 +44,18 @@ Read `docs/EVOLUTION_PLAN.md` before picking work. The platform improves by foll
 testing pre-registered entry and exit hypotheses on recorded paths, not by adding panels. No paid data. The paper data export
 goes to a private repository only; this repository is public.
 
+## Automation and ownership (owner, 2026-12-02)
+
+* **Backtest first.** A new trading rule is tested on price history (held-back period, random baseline, costs) before
+  it may open paper trades (`intraday_lab.py`, `lab.py`). Prefer published, well-known strategies over invented ones.
+* **The platform approves its own paper lanes.** The owner said: "You should approve on your own to see if it works or
+  not, that's the whole point of it being automated, if it doesn't work fix it." A rule that passes the lab becomes a
+  paper lane automatically, and is paused automatically when it fails (`lab_lanes.py`). Agents do not ask the owner to
+  approve paper experiments. Anything beyond paper (real money) still needs the owner, as below.
+* **Fix your own failures.** The owner said: "if you're failing fix your own code and do better next time." When an
+  agent finds that something it or another agent built is broken, it fixes it in the same run (one PR, tested) instead
+  of only logging it, and adds a test that would have caught it. Logging without fixing is for owner-only decisions.
+
 ## Independence (owner, 2026-11-30)
 
 This platform never depends on the Options Alerter (ChatGPT's app) or any of its services, files or tokens. Its IBKR
@@ -56,7 +68,8 @@ connection (`broker/ibkr.py`, client id 71). The Alerter's client ids (91, 94, 9
   owner's 2026-11-26 decision under hard rule 1; widening it beyond paper, raising its ceilings or making it default
   on needs the owner.)
 * Any change to risk policy defaults, position sizing caps, or exit thresholds.
-* Promoting a strategy to be used for anything beyond paper experiments.
+* Promoting a strategy to be used for anything beyond paper experiments. (Paper lanes are the platform's own call
+  since 2026-12-02: see "Automation and ownership".)
 * Paying for or signing up to data providers. Adding a dependency that needs an account or key.
 * The NYSE holiday table: add a year only from an official exchange source, and cite it in the PR.
 

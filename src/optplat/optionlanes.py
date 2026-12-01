@@ -722,6 +722,9 @@ class OptionLanes:
         from .small_account import SmallAccountLane
 
         self.small = SmallAccountLane(provider, store, self.feed, clock=clock, calendar=calendar)
+        from .lab_lanes import LabLanes  # lanes the platform promoted itself from the intraday lab (owner 2026-12-02)
+
+        self.lab = LabLanes(provider, store, self.feed, clock=clock, calendar=calendar)
 
     def step(self, force: bool = False) -> list[dict[str, Any]]:
         out = [lane.step(force) for lane in self.lanes]
@@ -731,6 +734,10 @@ class OptionLanes:
             pass
         try:
             self.small.step(force)  # the $1,000 account: its own balance, kept out of the five-lane list too
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            out += self.lab.step()  # promoted lab lanes (active or paused: paused ones still manage exits)
         except Exception:  # noqa: BLE001
             pass
         return out

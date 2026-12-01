@@ -3,6 +3,22 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-02 (owner conversation): the platform promotes and pauses its own paper lanes
+
+* Owner: "You should approve on your own to see if it works or not ... if it doesn't work fix it" and "if you're
+  failing fix your own code and do better next time". Both recorded in CLAUDE.md ("Automation and ownership").
+* `lab_lanes.py`: each intraday-lab CANDIDATE becomes a paper options lane (`lab-<setup>[-long|-short]`) with no owner
+  step; it trades on the setup's own signal (same code as the backtest, on stored plus today's bars), exits on the
+  setup's own rule, flat by 15:50, 60% premium stop, the lab's cheaper option (0-2 or 7-14 DTE), $1,000 a trade, at
+  most 2 open. Paused automatically after 20 closed trades not positive after fees, or 2 lab runs in a row that reject
+  it; never re-promoted. `engine.maybe_intraday_lab` runs the lab each New York day after 16:15 (and once if it never
+  ran). `GET /api/lab-lanes`.
+* Own bug fixed while testing: the ORB signal waited for a second bar, so live it would have entered at 09:40, not the
+  published 09:35. Backtest results are unchanged (every backtest day has the bar).
+* Tests: 6 new (promotion, demotion by lab and by results, no re-promotion, a full paper trade on the setup's own stop,
+  a paused lane still flattening). Not verified: live on the Mac.
+* Merged by the agent with the owner in the conversation (rule 6).
+
 ## 2026-12-02 (owner conversation): published SPY/QQQ strategies in the intraday lab
 
 * Owner: "so many trading bots focus on QQQ or SPY with a well proven known strategy, we shouldn't be reinventing the
