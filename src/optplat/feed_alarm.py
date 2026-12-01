@@ -22,6 +22,13 @@ from typing import Any, Callable, Optional
 from urllib.request import ProxyHandler, Request, build_opener
 
 STALE_QUOTE_S = 600
+# Login fights (owner, 2026-12-01: "it keeps on restarting over and over"): IBKR allows one session per username, so
+# when TWS, IBKR Desktop or the phone signs in with the paper username, the Gateway (IBC, ExistingSessionDetectedAction
+# =primary) and that app keep kicking each other off. IBC writes these dialogs to the Gateway's log.
+FIGHT_WINDOW_S = 1800
+FIGHT_MIN = 2
+_FIGHT_MARKS = ("Existing session detected; event=Opened", "Re-login is required; event=Opened")
+GATEWAY_LOG = "com.optionsplatform.ibgateway.log"
 REMIND_S = 3600
 CONFIRM_CHECKS = 2
 DATA = Path(os.environ.get("OPTPLAT_DATA_DIR", str(Path.home() / "Library/Application Support/OptionsPlatform")))
@@ -43,12 +50,40 @@ def read_config(path: Path) -> dict[str, str]:
     return out
 
 
-def problem(status: Optional[dict[str, Any]], feed: Optional[dict[str, Any]], now: datetime) -> Optional[str]:
+def login_fights(log: Path, now_local: datetime, window_s: int = FIGHT_WINDOW_S) -> int:
+    """How many times in the last ``window_s`` another app took (or tried to take) the paper login, from IBC's log.
+    IBC stamps lines in the Mac's local time: ``2026-12-01 23:08:38:732 IBC: detected dialog entitled: ...``."""
+    try:
+        with log.open("rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 200_000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return 0
+    n = 0
+    for line in lines:
+        if not any(m in line for m in _FIGHT_MARKS):
+            continue
+        try:
+            at = datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        if 0 <= (now_local - at).total_seconds() <= window_s:
+            n += 1
+    return n
+
+
+def problem(status: Optional[dict[str, Any]], feed: Optional[dict[str, Any]], now: datetime,
+            fights: int = 0) -> Optional[str]:
     """What is wrong right now, in plain words, or None. ``status`` None means the platform did not answer."""
     if status is None:
         return "The platform is not answering on this Mac."
     if not (status.get("market") or {}).get("open"):
         return None
+    if fights >= FIGHT_MIN:
+        return (f"Another app took the IBKR paper login {fights} times in the last 30 minutes, so the Gateway keeps "
+                "being kicked off. Quit Trader Workstation and sign the paper account out of IBKR Desktop and the "
+                "phone app; the Gateway signs itself back in.")
     conn = (feed or {}).get("connection") or {}
     if not conn.get("connected"):
         return f"IBKR data is not connected ({conn.get('state') or 'unknown'}). Check IB Gateway."
@@ -117,7 +152,8 @@ def main(now: Optional[datetime] = None, get: Callable[..., Optional[dict[str, A
         state = json.loads(path.read_text())
     except (OSError, ValueError):
         state = {}
-    state, msg = step(state, problem(status, feed, now), now)
+    fights = login_fights(data / GATEWAY_LOG, now.astimezone().replace(tzinfo=None))
+    state, msg = step(state, problem(status, feed, now, fights), now)
     try:
         path.write_text(json.dumps(state))
     except OSError:
