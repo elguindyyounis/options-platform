@@ -41,6 +41,7 @@ MULTIPLIER = 100
 FEE_PER_CONTRACT = 0.65          # old flat commission; only read for trades stored before fees.py (2026-11-30)
 RUN_EVERY = {"short": timedelta(seconds=120), "swing": timedelta(minutes=60), "flow": timedelta(minutes=30)}
 MAX_ENTRIES_PER_STEP = 3
+SHORT_ENTRY_TRIES = 3          # checks a short-term signal bar's failed entry is tried on before it is dropped
 MAX_CHAIN_READS_PER_STEP = 8
 MAX_STRIKE_MISS_PCT = 5.0        # the chosen strike may sit this far (of spot) from the target before the lane gives up
 SCAN_MAX_AGE = timedelta(hours=20)
@@ -536,15 +537,28 @@ class OptionLane:
             key = f"optlane_bar:{p.lane}:{sym}"
             if self.store.get_state(key, "") == r["bar_ts"].isoformat():
                 continue
-            self.store.set_state(key, r["bar_ts"].isoformat())
+            bar = r["bar_ts"].isoformat()
             right = short_signal(r, p)
             if right is None:
+                self.store.set_state(key, bar)
                 continue
             if not self._may_open(sym, held, marks):
+                self.store.set_state(key, bar)
                 out["skipped"] += 1
                 continue
-            self._enter(sym, right, now, out, {"bar": r["bar_ts"].isoformat(), "close": round(r["close"], 4), "ema": round(r["ema"], 4),
-                                                "vwap": round(r["vwap"], 4), "direction": "up" if right == "C" else "down"}, held)
+            made = self._enter(sym, right, now, out, {"bar": bar, "close": round(r["close"], 4), "ema": round(r["ema"], 4),
+                                                      "vwap": round(r["vwap"], 4), "direction": "up" if right == "C" else "down"}, held)
+            # A failed entry (IBKR could not verify the picked contract, chain timeout) is retried on the next check while the
+            # bar is current, up to SHORT_ENTRY_TRIES attempts. Before 2026-12-01 the bar was marked before the entry was
+            # tried, so the lane that ran FIRST took the cold IBKR request for a contract and lost the signal, while the
+            # frozen lane, running later on the same contract, was verified (B-20261130-2: base 0 trades, frozen 13).
+            tries_key = f"optlane_short_tries:{p.lane}:{sym}"
+            prev_bar, _, n = self.store.get_state(tries_key, "").partition("|")
+            n = (int(n) if prev_bar == bar and n.isdigit() else 0) + 1
+            if made or n >= SHORT_ENTRY_TRIES:
+                self.store.set_state(key, bar)
+            else:
+                self.store.set_state(tries_key, f"{bar}|{n}")
 
     def _short_exit(self, t: dict[str, Any], mark: Optional[tuple[float, float]], r: Optional[dict[str, Any]], now: datetime,
                     out: dict[str, Any], held: list[dict[str, Any]]) -> None:

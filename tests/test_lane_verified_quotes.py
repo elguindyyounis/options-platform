@@ -143,3 +143,35 @@ def test_a_challenge_attempt_does_not_end_while_ibkr_cannot_verify_a_close():
     out = lane.step(force=True)
     assert store.get_state("challenge:history", "[]") == "[]"
     assert any("could not verify a bid" in e for e in out["errors"])
+
+
+def test_a_short_signal_whose_first_verification_fails_is_tried_again_on_the_next_check():
+    """B-20261130-2: the first lane to ask IBKR about a contract was refused and lost the bar; the frozen lane got it."""
+    from test_optionlanes import short_up
+    bars, now = short_up()
+    box = [now]
+    clock = lambda: box[0]                                   # noqa: E731
+    answers = [None, "ok"]
+    prov = IBKRLike(clock, None, None)
+    prov.intraday_bars = lambda s: bars
+    prov.verify = lambda c: verified(4.00, 4.20, clock)(c) if answers.pop(0) else None
+    store = Store(":memory:")
+    lane = ol.OptionLane(prov, store, replace(ol.SHORT_BASE, symbols=("SPY",), budget_usd=5000.0), ol.Feed(prov, clock), clock=clock)
+    first = lane.step(force=True)
+    assert opened(lane, prov, store) == [] and any("could not verify" in s for s in first["skips"])
+    lane.step(force=True)                                    # same bar, next check: tried again, verified, bought
+    assert len(opened(lane, prov, store)) == 1 and len(prov.asked) == 2
+
+
+def test_a_short_signal_is_dropped_after_its_tries_run_out():
+    from test_optionlanes import short_up
+    bars, now = short_up()
+    box = [now]
+    clock = lambda: box[0]                                   # noqa: E731
+    prov = IBKRLike(clock, None, lambda c: None)
+    prov.intraday_bars = lambda s: bars
+    store = Store(":memory:")
+    lane = ol.OptionLane(prov, store, replace(ol.SHORT_BASE, symbols=("SPY",), budget_usd=5000.0), ol.Feed(prov, clock), clock=clock)
+    for _ in range(ol.SHORT_ENTRY_TRIES + 2):
+        lane.step(force=True)
+    assert opened(lane, prov, store) == [] and len(prov.asked) == ol.SHORT_ENTRY_TRIES
