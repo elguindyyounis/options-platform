@@ -567,6 +567,13 @@ def create_app(
             except Exception:  # noqa: BLE001 - the alarm must never hide the other errors
                 quiet = [{"error": "no-trade check failed", "kind": "UNKNOWN", "symbol": None, "who": "agent", "cause": "The check "
                           "that counts sessions without a trade raised.", "fix": "A code fix.", "code": None, "repeats": None, "alert": True}]
+            try:
+                from . import flatcheck
+                quiet = list(quiet) + flatcheck.error_items(flatcheck.not_flat(engine.store, engine.provider.fictional, engine.clock()))
+            except Exception:  # noqa: BLE001 - the alarm must never hide the other errors
+                quiet = list(quiet) + [{"error": "not-flat-at-close check failed", "kind": "UNKNOWN", "symbol": None, "who": "agent",
+                                        "cause": "The check for day-only trades held past their flat time raised.", "fix": "A code fix.",
+                                        "code": None, "repeats": None, "alert": True}]
             return error_report(engine.last_cycle(), lanes, mirror if isinstance(mirror, dict) else None, quiet)
 
         @app.get("/api/quiet", dependencies=[Depends(auth)])

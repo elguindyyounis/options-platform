@@ -1685,3 +1685,15 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * The Desk's top strip always said "IBKR CONNECTED - fills paused: BBO time unverified", with "subscriptions undefined/undefined". That text came from the Alerter's shared service; with the platform's own feed nothing is paused (every order is verified against IBKR's timestamped ticks).
 * Change (app.js): for the own feed the pill shows "IBKR CONNECTED" (green) or "... - no IBKR data" (amber); the tooltip shows the last live IBKR quote and history requests out of 60. The old text stays only for the old service.
 * Verified: `python -m pytest -q` 1227 passed (1 new); `node --check`. Merged by the agent (rule 6).
+## 2026-12-02 (owner conversation): alert when a day-only trade is held past its flat time (B-20261201-3)
+
+* Cause: `_close` needs an IBKR-verified bid on IBKR data. On 2026-12-01 none came between 15:45 and the close, so short-term
+  SPY 261210C735 and META were carried overnight; the only trace was "could not verify a bid; it stays open" in a lane check.
+* Change: `flatcheck.py` finds open trades in the short-term and lab lanes 5 minutes past their flat time (at the close on
+  early-close days); `/api/errors` adds each as a P1 `NOT_FLAT_AT_CLOSE` owner alert; `feed_alarm` sends it to the Mac and the
+  phone once per trade at any hour, then an all-clear. No exit rule, flat time, fill rule or order path changed.
+* Not done (owner decision, in BACKLOG "Blocked on a human"): closing at an unverified mark, an earlier flat time, and the
+  early-close-day flat time (next 2026-12-24).
+* Verified: `python -m pytest -q` 1230 passed; the new tests fail on the old code, including a replay of the 2026-12-01 failure
+  (verify refused at 15:46, trade stays open, P1 item at 15:50). Not verified: on the Mac, or that a phone notification arrives
+  (needs OPTPLAT_ALERT_NTFY_TOPIC set).

@@ -137,6 +137,8 @@ Existing items, in order:
 
 ## Blocked on a human
 
+* **Closing a day-only trade when IBKR cannot verify a bid** (found 2026-12-02, B-20261201-3): today the trade is carried overnight and an alert fires. Options for the owner: close at the last unverified mark after N failed tries (records a fill price IBKR did not verify), or start the flat-time close earlier. Both change exit behaviour, so they wait for the owner. Related: on early-close days (next: 2026-12-24, close 13:00) the short-term lanes may enter until 15:00 and flat by 15:45, both after the close, so a morning trade is carried; the alert now fires at 13:05, but the flat time itself is an exit-rule decision.
+
 * **Option lanes on IBKR data (found 2026-11-27).** `pick_contract` refuses every unverified IBKR or fallback chain and
   `_marks` returns nothing under `execution_veto`, so no lane can open, price or exit a trade on `OPTPLAT_DATA=ibkr`.
   Proposed (no loosening): verify the one chosen contract with `execution_quote` at entry and for marks. Spends the
@@ -176,6 +178,8 @@ Existing items, in order:
 * Multi-leg support is deliberately out of scope until single-leg paper results are understood.
 
 ## Done
+
+* **Owner alert when a day-only trade is held past its flat time** (B-20261201-3, owner conversation 2026-12-02): on 2026-12-01 short-term SPY 261210C735 and META stayed open overnight because IBKR could not verify a bid at 15:45, and the only trace was an ordinary lane error. `flatcheck.py` lists open trades in the short-term and lab lanes 5 minutes past their flat time (at the close on early-close days, and every day after while carried); `/api/errors` shows each as a P1 `NOT_FLAT_AT_CLOSE` owner alert, and the Mac feed alarm sends it to the phone once per trade, at any hour, then an all-clear. No exit rule, flat time or fill rule changed.
 
 * **Self-approving paper lanes** (owner 2026-12-02: "approve on your own ... if it doesn't work fix it"): `lab_lanes.py`. A lab CANDIDATE becomes a paper options lane at once; trades on the setup's own signal and exits; paused automatically after 20 closed trades not positive after fees, or 2 lab runs in a row that reject it. The intraday lab runs itself nightly after 16:15 New York. `GET /api/lab-lanes`. CLAUDE.md records the owner's rules (backtest first, the platform approves paper lanes, fix your own failures).
 

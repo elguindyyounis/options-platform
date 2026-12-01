@@ -1,4 +1,5 @@
 """The IBKR data alarm (owner request 2026-12-01): synthetic inputs only."""
+import json
 from datetime import datetime, timedelta, timezone
 
 from optplat import feed_alarm as fa
@@ -76,3 +77,39 @@ def test_a_login_fight_is_named_as_the_cause_while_the_market_is_open():
     assert "took the IBKR paper login 3 times" in msg and "Trader Workstation" in msg
     assert fa.problem(OPEN, feed(), NOW, fights=1) is None
     assert fa.problem({"market": {"open": False}}, feed(), NOW, fights=5) is None
+
+
+NOT_FLAT = {"kind": "NOT_FLAT_AT_CLOSE", "trade_id": 7, "error": "shortterm-options-base: SPY   261210C00735000 is still open after its flat time"}
+
+
+def test_a_trade_held_past_its_flat_time_is_announced_once_and_cleared_once():
+    s, msg = fa.flat_step({}, [NOT_FLAT])
+    assert msg.startswith("Not flat at the close") and "SPY   261210C00735000" in msg
+    s, msg = fa.flat_step(s, [NOT_FLAT])
+    assert msg is None                                     # no hourly nagging for the same trade
+    s, msg = fa.flat_step(s, [NOT_FLAT, {**NOT_FLAT, "trade_id": 8, "error": "META"}])
+    assert "META" in msg and "SPY" not in msg              # a new trade is announced on its own
+    s, msg = fa.flat_step(s, [])
+    assert s == {} and msg.startswith("Back to flat")
+    assert fa.flat_step({}, []) == ({}, None)
+
+
+def test_main_sends_the_not_flat_alert_even_after_the_close_and_keeps_both_states(tmp_path):
+    (tmp_path / "config.env").write_text("OPTPLAT_API_TOKEN=secret-token-123456\n")
+    sent = []
+    closed = {"market": {"open": False}}
+
+    def get(url, token):
+        if url.endswith("/api/engine/status"):
+            return closed
+        if url.endswith("/api/errors"):
+            return {"other": [NOT_FLAT, {"kind": "NO_TRADES"}]}
+        return feed()
+    later = NOW + timedelta(hours=1)
+    assert fa.main(later, get, lambda m, t: sent.append(m), tmp_path).startswith("Not flat")
+    assert fa.main(later + timedelta(minutes=5), get, lambda m, t: sent.append(m), tmp_path) is None
+    assert len(sent) == 1 and "secret" not in sent[0]
+    assert json.loads((tmp_path / "feed_alarm.json").read_text())["flat"] == {"ids": ["7"]}
+    # the platform not answering keeps the flat state rather than sending a false all-clear
+    assert fa.main(later + timedelta(minutes=10), lambda u, t: None, lambda m, t: sent.append(m), tmp_path) is None
+    assert json.loads((tmp_path / "feed_alarm.json").read_text())["flat"] == {"ids": ["7"]}
