@@ -22,6 +22,7 @@ from .models import utcnow
 from .scanner import SECTOR_OF, UNIVERSE, completed_bars
 from .shortterm import lane_report
 from . import fees as fee_mod
+from .lane_control import paused as lane_paused
 from .store import Store
 
 LANE = "swing-pullback"
@@ -162,7 +163,7 @@ class SwingLane:
             if not entry_signal(r):
                 continue
             sector = SECTOR_OF.get(sym, sym)
-            if len(open_by) >= MAX_OPEN or sum(1 for s2 in open_by if SECTOR_OF.get(s2, s2) == sector) >= MAX_PER_SECTOR \
+            if lane_paused(LANE) or len(open_by) >= MAX_OPEN or sum(1 for s2 in open_by if SECTOR_OF.get(s2, s2) == sector) >= MAX_PER_SECTOR \
                     or not self._earnings_ok(sym, now.date()):
                 out["skipped"] += 1
                 continue

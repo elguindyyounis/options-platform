@@ -27,6 +27,7 @@ from . import shortterm as st_mod
 from . import swing as sw_mod
 from .dataquality import check_snapshot
 from .diagnostics import describe_exc
+from .lane_control import paused as lane_paused
 from . import fees as fee_mod
 from .events import ETFS, EventCalendar
 from .market_clock import NY
@@ -309,6 +310,8 @@ class OptionLane:
         held in it is above its entry (pyramiding), ``any`` adds whatever the open ones are doing. Which of these
         pays is what the trades' post-mortems will show, so a stack is recorded and tagged."""
         p = self.p
+        if lane_paused(p.lane):  # owner pause: no new trades; open ones keep their exits
+            return False
         if len(held) >= p.max_open:
             return False
         sec = SECTOR_OF.get(sym, sym)
@@ -739,7 +742,7 @@ class OptionLanes:
             rep = lane_report(self.store, p.lane, fict, now, rules=rules_text(p), limitations=LIMITATIONS, symbols=p.symbols or UNIVERSE, exit_text=EXIT_TEXT)
             raw = self.store.get_state(f"optlane_last_result:{p.lane}", "")
             tried = self.store.get_state(f"optlane_last_tried:{p.lane}", "")
-            lanes.append({**rep, "last_check": json.loads(raw) if raw else None, "last_tried": json.loads(tried) if tried else None, "label": p.label, "kind": p.kind, "why": p.why, "experimental": p.experimental,
+            lanes.append({**rep, "paused": lane_paused(p.lane), "last_check": json.loads(raw) if raw else None, "last_tried": json.loads(tried) if tried else None, "label": p.label, "kind": p.kind, "why": p.why, "experimental": p.experimental,
                           "params": {"budget_usd": p.budget_usd, "max_open": p.max_open, "dte": [p.dte_min, p.dte_max], "otm_pct": p.otm_pct,
                                      "stop_pct": p.stop_pct, "target_pct": p.target_pct, "both_ways": p.both_ways}})
             closed_all += self.store.lane_trades(p.lane, fict, 500)
