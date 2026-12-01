@@ -1667,3 +1667,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Change: `optplat.feed_alarm` reads the last 200 KB of the Gateway's log; two or more of those dialogs in 30 minutes, while the market is open, alert with the cause and what to close. Read-only.
 * Account fix for the owner (cannot be done in code): only the Gateway signs in with the paper username; for the owner's own viewing, a second live username, with the paper account sharing market data from a username that is never signed in elsewhere.
 * Verified: `python -m pytest -q` 1216 passed (2 new). Not verified on the Mac.
+
+## 2026-12-02 (Claude, owner conversation): held exits use a fresh quote, judged when it arrives
+
+* Found live 2026-12-02 00:43 Bangkok: the main account's only position (TLT 270219C81) was UNOBSERVABLE every cycle, "Quote is stale (age -283s)". The cycle reads the 20 watchlist chains first (about 5 minutes that night), then fetches the held quote, but judged it against the cycle's start time: a fresh quote looked "from the future", so its exits were never checked and entries were sized as if it were worth $0.
+* Fix (`engine._run_exits`): ask the provider again for every held contract just before exits, and judge at `max(cycle start, now)`. The 60-second staleness limit is unchanged; a quote that is really old is still UNOBSERVABLE (test).
+* Verified: `python -m pytest -q` passes (2 new; the slow-cycle test fails on the old code). Not verified live yet.
+* Merged by the agent (owner conversation, rule 6).
