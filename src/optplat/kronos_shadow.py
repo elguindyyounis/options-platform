@@ -4,7 +4,7 @@ Owner request 2026-12-01: try Kronos (github.com/shiyu-coder/Kronos, MIT), an op
 candlesticks, on the platform's own data, and let it prove itself before it may influence anything.
 
 What it does, on every completed 5-minute bar of the short-term lane's names, while the market is open:
-1. stores the bar (``intraday_bars``, 30 days kept), so the model has more than today's bars as context;
+1. stores the bar (``intraday_bars``, 400 days kept, shared with the intraday lab), so the model has more than today's bars as context;
 2. in a background thread, asks Kronos-small for the next ``HORIZON_BARS`` bars from up to ``CONTEXT_BARS`` stored
    bars, and records only the forecast close at the horizon (``kronos_forecasts``);
 3. scores each forecast once the target bar is stored: the call is up or down (forecast close against the last close),

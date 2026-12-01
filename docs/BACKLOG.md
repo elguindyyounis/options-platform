@@ -48,6 +48,15 @@ Own data the owner provides stays out of commits and logs, and results are label
 
 ## Next up
 
+* **Strategy selection, owner 2026-12-02 (critical path, replaces 'pick one signal and wait').** In order:
+  (1) run the intraday lab nightly after the close and show it on the Lab page;
+  (2) IBKR 5-minute backfill to 6+ months (1-week requests, after hours, inside the feed's budget) so the lab is not limited to 60 days;
+  (3) price candidates as options from the platform's recorded quotes (real spreads, delta, decay) instead of the declared rough bar;
+  (4) a CANDIDATE becomes a new pre-registered paper lane (owner decides); setups that fail stay out of paper trading.
+  Finding 2026-12-02: the daily lab (`lab.py`, first run ever) rejected all 4 daily long setups on 12 names over 1 year;
+  `pullback-trend`, the swing lanes' rule, averaged -1.6% a trade (30% won, 0 of 4 windows positive). A TradingView
+  backtest of the live EMA9/VWAP rule on 6 months of 5-minute bars: SPY +0.5%, QQQ -4.6%, NVDA -9.3% (long only).
+
 * **Kronos follow-ups (after K1 has data, display only first).** A Lab card for `/api/kronos`. Descriptive only until K1 has a verdict: would the short-term lanes' trades have done better when Kronos agreed? Any filter or vote from Kronos needs its own registered test with costs and the owner.
 
 * **Debit spreads for the options account (owner, 2026-12-01).** With the movement floor (below) most volatile names
@@ -167,6 +176,8 @@ Existing items, in order:
 * Multi-leg support is deliberately out of scope until single-leg paper results are understood.
 
 ## Done
+
+* **Intraday strategy lab** (owner 2026-12-02: backtest before paper trading): `intraday_lab.py`, 8 declared setups x long/short on 5-minute bars of the core names, holdout = last 30% of days, random-entry comparison (Bonferroni over 16), options cost bar, `GET /api/intraday-lab`, `POST /api/intraday-lab/run`. Downloads 60 days (research history only) and stores them, so history grows.
 
 * **Kronos shadow forecaster + K1** (owner 2026-12-01): optional, record-only (`kronos_shadow.py`, `deploy/install_kronos.sh`, `GET /api/kronos`). Stores 5-minute bars of the short-term names (30 days) so the model has multi-day context; forecasts in a background thread; K1 pre-registered.
 

@@ -744,7 +744,7 @@ class Store:
 
     # ---- recorded 5-minute bars and Kronos shadow forecasts (research only) ----
     def record_intraday_bars(self, symbol: str, bars: Iterable[Any], fictional: bool, now: Optional[datetime] = None,
-                             keep_days: int = 30) -> int:
+                             keep_days: int = 400) -> int:
         """Store completed 5-minute bars (``ts`` = bar start, UTC). A bar already stored is left as it was. Bars older
         than ``keep_days`` before ``now`` are dropped."""
         rows = [(symbol, b.ts.isoformat(), b.open, b.high, b.low, b.close, b.volume, int(fictional)) for b in bars]

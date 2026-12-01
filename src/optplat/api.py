@@ -108,6 +108,9 @@ def create_app(
 ) -> FastAPI:
     if not api_token or len(api_token) < 16:
         raise ValueError("api_token must be at least 16 characters")
+    import threading as _threading_mod
+
+    intraday_running = _threading_mod.Event()  # one intraday lab run at a time (research only)
     if local_autoconnect is None:
         local_autoconnect = os.environ.get("OPTPLAT_REQUIRE_PASTED_TOKEN") != "1"
     app = FastAPI(title="options-platform", docs_url=None, redoc_url=None)
@@ -402,6 +405,35 @@ def create_app(
                 return lab.run_and_store(engine.provider, engine.store, context.CORE, months=24)
             except Exception as exc:  # noqa: BLE001 - say why, never invent results
                 raise HTTPException(status_code=502, detail=f"The lab could not run: {type(exc).__name__}: {str(exc)[:120]}") from exc
+
+        @app.get("/api/intraday-lab", dependencies=[Depends(auth)])
+        def intraday_lab_latest() -> dict[str, Any]:
+            import json as _json
+
+            raw = engine.store.get_state("intraday_lab_latest", "")
+            return {"running": intraday_running.is_set(), "report": _json.loads(raw) if raw else None}
+
+        @app.post("/api/intraday-lab/run", dependencies=[Depends(auth)])
+        def intraday_lab_run() -> dict[str, Any]:
+            """Backtest the declared intraday setups on 5-minute bars, in the background. Research only: no order, no lane."""
+            import threading as _threading
+
+            from . import context, intraday_lab
+
+            if intraday_running.is_set():
+                return {"started": False, "running": True}
+            intraday_running.set()
+
+            def work() -> None:
+                try:
+                    intraday_lab.run_and_store(engine.store, context.CORE, engine.provider.fictional)
+                except Exception as exc:  # noqa: BLE001 - say why, never invent results
+                    engine.store.set_state("intraday_lab_error", f"{type(exc).__name__}: {str(exc)[:160]}")
+                finally:
+                    intraday_running.clear()
+
+            _threading.Thread(target=work, name="intraday-lab", daemon=True).start()
+            return {"started": True, "running": True}
 
         @app.get("/api/tracker", dependencies=[Depends(auth)])
         def tracker_report() -> dict[str, Any]:
