@@ -242,3 +242,18 @@ def test_options_cost_bars_grow_with_the_hold_and_short_dated_decay_dominates_lo
     short, long_ = il._hurdles(6), il._hurdles(78)   # 30 minutes vs all day
     assert all(long_[k] > short[k] for k in il.OPTION_BARS)
     assert long_["0-2 DTE"] > 3 * long_["7-14 DTE"]   # an all-day hold in a 0-2 day option pays far more decay
+
+
+def test_a_setup_that_beats_every_random_run_can_pass_the_bar():
+    """Regression (2026-12-02 first real run): with 200 random runs the smallest possible p was 0.005, above the
+    Bonferroni bar of 0.0028 for 18 setup-directions, so nothing could pass. The resolution must sit under the bar."""
+    tried = 2 * len(il.SETUPS) + len(il.PUBLISHED)
+    alpha = il.ALPHA / tried
+    assert 1 / (il.repeats_for(alpha) + 1) < alpha / 2
+
+
+def test_reported_p_values_use_the_raised_number_of_runs():
+    rep = il.evaluate({s: random_walk_days(seed=k) for k, s in enumerate(["AAA", "BBB"])}, fictional=True,
+                      setups=[s for s in il.SETUPS if s.name == "orb-30"])
+    runs = il.repeats_for(rep["alpha_per_setup"] / 1.0)
+    assert rep["random_runs"] >= runs - 1 and all(r["random_holdout"]["repeats"] in (0, rep["random_runs"]) for r in rep["results"])

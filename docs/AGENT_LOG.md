@@ -3,6 +3,18 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-02 (owner conversation): the lab's random baseline could never be passed (own bug, fixed)
+
+* First real intraday-lab run on the Mac (00:57 Bangkok; 60 sessions 2026-09-08..12-01, 12 names): 0 candidates. Several
+  put setups did well in the holdout (gap-go short +0.97%/trade, PF 3.6, 22 trades; orb-30 short +0.37%, PF 2.2, 119;
+  prior-day-break short +0.13%, PF 1.47, 93) but were rejected with p = 0.005 against a bar of 0.0028.
+* Cause: 200 random runs make the smallest possible p 1/201 = 0.005, so no setup could ever clear the Bonferroni bar for
+  18 setup-directions. Fix: `repeats_for(alpha)` uses at least 4/alpha runs (1,440 here). The bar (alpha) is unchanged.
+  This criterion was changed after seeing results; it is a resolution bug, not a new bar, and is disclosed here.
+* Regression test: the smallest possible p must sit under half the bar for the full setup list. Note for the future:
+  check that every pass rule can actually be met before the first real run.
+* Merged by the agent with the owner in the conversation (rule 6).
+
 ## 2026-12-02 (owner conversation): the platform promotes and pauses its own paper lanes
 
 * Owner: "You should approve on your own to see if it works or not ... if it doesn't work fix it" and "if you're
@@ -1656,6 +1668,17 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Account fix for the owner (cannot be done in code): only the Gateway signs in with the paper username; for the owner's own viewing, a second live username, with the paper account sharing market data from a username that is never signed in elsewhere.
 * Verified: `python -m pytest -q` 1216 passed (2 new). Not verified on the Mac.
 
+## 2026-12-02 (Claude, owner conversation): held exits use a fresh quote, judged when it arrives
+
+* Found live 2026-12-02 00:43 Bangkok: the main account's only position (TLT 270219C81) was UNOBSERVABLE every cycle, "Quote is stale (age -283s)". The cycle reads the 20 watchlist chains first (about 5 minutes that night), then fetches the held quote, but judged it against the cycle's start time: a fresh quote looked "from the future", so its exits were never checked and entries were sized as if it were worth $0.
+* Fix (`engine._run_exits`): ask the provider again for every held contract just before exits, and judge at `max(cycle start, now)`. The 60-second staleness limit is unchanged; a quote that is really old is still UNOBSERVABLE (test).
+* Verified: `python -m pytest -q` passes (2 new; the slow-cycle test fails on the old code). Not verified live yet.
+## 2026-12-02 (Claude, owner conversation): the scanner keeps daily bars all session; budget skips are labelled
+
+* Found live 03:23 Bangkok: ~25 large names (DIS, GM, VZ, T ...) fell to Yahoo in one second as "IBKR had no bars". They were left out by the daily-bar budget (20 new names per 10 minutes), not missing at IBKR. And the scanner's ~200 names were refetched every 2 hours in session (#143's rule for a still-forming bar) although the scanner, swing and next-session plan drop today's bar anyway.
+* Change: `daily_bars(..., completed_only=True)` for those three callers (`scanner.completed_daily_bars`); the own feed keeps bars fetched since the last close for the whole session for such reads, and still refetches once after the close. Readers that use today's bar (regime, snapshots) are unchanged. Budget skips are labelled "IBKR daily-bar budget used this round".
+* Verified: `python -m pytest -q` 1225 passed (3 new; they fail on the old code). Not verified live.
+* Merged by the agent (owner conversation, rule 6).
 ## 2026-12-02 (owner conversation): alert when a day-only trade is held past its flat time (B-20261201-3)
 
 * Cause: `_close` needs an IBKR-verified bid on IBKR data. On 2026-12-01 none came between 15:45 and the close, so short-term

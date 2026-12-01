@@ -20,7 +20,7 @@ from . import swing as sw_mod
 from .dataquality import check_snapshot
 from .market_clock import CLOSE, EARLY_CLOSE, EARLY_CLOSES, HOLIDAYS, NY, OPEN, session_status
 from .models import Right
-from .scanner import SECTOR_OF
+from .scanner import SECTOR_OF, completed_daily_bars
 
 STATE_KEY = "next_session_plan"
 BUILD_AFTER_CLOSE = timedelta(minutes=20)       # let the provider publish the final daily bar first
@@ -207,7 +207,7 @@ def _swing_share_lane(store: Any, provider: Any, calendar: Any, now: datetime, s
     out: dict[str, Any] = {"lane": sw_mod.LANE, "label": "Swing pullback (shares)", "kind": "swing", "previewable": True,
                            "buys": [], "sells": [], "holds": [], "blocked": [], "errors": []}
     try:
-        raw = provider.daily_bars(sw_mod.SYMBOLS, months=sw_mod.BARS_MONTHS)
+        raw = completed_daily_bars(provider, sw_mod.SYMBOLS, sw_mod.BARS_MONTHS)
     except Exception as exc:  # noqa: BLE001
         out["errors"].append(f"daily bars unavailable: {type(exc).__name__}: {str(exc)[:100]}")
         return out
