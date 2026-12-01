@@ -1711,3 +1711,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   verifications; the per-tier budget (main account first) is unchanged.
 * Verified: `python -m pytest -q` 1241 passed; the 3 new tests fail on the old code. Not verified on the Mac: that tomorrow's
   15:45-16:00 checks run and close the short-term trades.
+
+## 2026-12-02 (Claude, owner conversation): the Mac restarts between engine cycles
+
+* Seen live 03:35-03:55 Bangkok: three restarts in 20 minutes (one per merged build; refreshing the Desk asks the updater to check, at most every 5 minutes). Each cut the running cycle short, so the main account finished no cycle for over 30 minutes; a cold first cycle takes more than 5 minutes.
+* Change: `engine.status()["cycle_in_progress_since"]`; `deploy/update.sh` runs `python -m optplat.deploy wait-cycle` just before restarting, which waits while a cycle runs (at most 10 minutes; a server that does not answer is not waited for). #161's no-restart-near-the-close window is unchanged.
+* Agent note: my own Desk reloads during the session triggered update checks; I read the API instead of reloading the page.
+* Verified: `python -m pytest -q` 1244 passed (3 new); `bash -n deploy/update.sh`. Not verified on the Mac. Merged by the agent (rule 6).

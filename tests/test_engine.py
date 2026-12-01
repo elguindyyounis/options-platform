@@ -640,3 +640,16 @@ def test_option_lanes_keep_running_while_an_engine_cycle_is_slow(monkeypatch):
         release.set()
         runner.stop()
     assert not runner.running() and runner.status()["lanes_thread"] is False
+
+
+def test_status_says_when_a_cycle_is_running():
+    engine, manager, broker, provider, clock = build()
+    seen = []
+    real = provider.snapshot
+
+    def peek(symbol):
+        seen.append(engine.status()["cycle_in_progress_since"])
+        return real(symbol)
+    provider.snapshot = peek
+    engine.run_cycle()
+    assert seen and all(seen) and engine.status()["cycle_in_progress_since"] is None
