@@ -1674,3 +1674,9 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Fix (`engine._run_exits`): ask the provider again for every held contract just before exits, and judge at `max(cycle start, now)`. The 60-second staleness limit is unchanged; a quote that is really old is still UNOBSERVABLE (test).
 * Verified: `python -m pytest -q` passes (2 new; the slow-cycle test fails on the old code). Not verified live yet.
 * Merged by the agent (owner conversation, rule 6).
+
+## 2026-12-02 (Claude, owner conversation): the data pill tells the truth about the own feed
+
+* The Desk's top strip always said "IBKR CONNECTED - fills paused: BBO time unverified", with "subscriptions undefined/undefined". That text came from the Alerter's shared service; with the platform's own feed nothing is paused (every order is verified against IBKR's timestamped ticks).
+* Change (app.js): for the own feed the pill shows "IBKR CONNECTED" (green) or "... - no IBKR data" (amber); the tooltip shows the last live IBKR quote and history requests out of 60. The old text stays only for the old service.
+* Verified: `python -m pytest -q` 1227 passed (1 new); `node --check`. Merged by the agent (rule 6).
