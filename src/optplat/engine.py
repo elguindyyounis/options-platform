@@ -736,6 +736,22 @@ class TradingEngine:
             except Exception as exc:  # noqa: BLE001
                 report["errors"].append(f"held quotes: {type(exc).__name__}: {str(exc)[:100]}")
 
+    def _refresh_held_quotes(self, positions: list[Position], report: Optional[dict[str, Any]]) -> None:
+        """Ask the provider again for every held contract, just before exits (simulated broker only). Never raises:
+        a failure leaves the older quote, which the exit check then judges by its real age."""
+        sim = self.manager.broker
+        if not isinstance(sim, SimBroker) or not positions:
+            return
+        try:
+            held = getattr(self.provider, "decision_quotes_for", self.provider.quotes_for)([p.contract for p in positions])
+            if report is not None:
+                self._record_market_quotes(held, report)
+            for quote in held:
+                sim.set_quote(quote)
+        except Exception as exc:  # noqa: BLE001
+            if report is not None:
+                report["errors"].append(f"held quotes before exits: {type(exc).__name__}: {str(exc)[:100]}")
+
     def _cancel_stale(self, cfg: EngineConfig, now: datetime) -> list[str]:
         cancelled = []
         ttl = timedelta(seconds=cfg.order_ttl_s)
@@ -757,6 +773,11 @@ class TradingEngine:
             trim_at_pct=cfg.trim_at_pct,
             trim_final_tp_pct=cfg.trim_final_tp_pct,
         )
+        # Fresh quotes for what is held, judged at the time they arrive (2026-12-02). A cycle reads the watchlist chains
+        # first, which can take minutes; judging a held quote fetched afterwards against the cycle's start time made
+        # it look "from the future" (age -283s) and left the position UNOBSERVABLE, so its exits were never checked.
+        self._refresh_held_quotes(positions, report)
+        now = max(now, self.clock())
         out: list[dict[str, Any]] = []
         for pos in positions:
             try:

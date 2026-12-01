@@ -586,3 +586,34 @@ def test_exit_agent_is_off_by_default_and_when_on_uses_the_snapshot_trend():
     item = engine.run_cycle()["exits"][0]
     assert item["action"] == "HOLD" and "hold evidence" in item["reason"]  # +50% in a rising market: kept past the 40% target, with its reasons
     assert len(broker.get_positions()) == 1
+
+
+def test_a_slow_cycle_still_checks_held_exits_with_a_fresh_quote():
+    """Live 2026-12-02: the watchlist chains took about 5 minutes, so the held TLT quote arrived after the cycle's start
+    time and looked 'from the future' (age -283s): UNOBSERVABLE, never checked. Exits now ask again just before deciding
+    and judge the quote at the time it arrived."""
+    engine, manager, broker, provider, clock = build(auto_entries=True)
+    engine.run_cycle()
+    assert [p.contract.underlying for p in broker.get_positions()] == ["AAA"]
+    engine.set_config({"auto_entries": False})
+    provider.set_snapshot(snapshot(bid=3.0, ask=3.2))            # below the stop
+    slow = provider.snapshot
+
+    def snapshot_taking_five_minutes(symbol):
+        clock.now += timedelta(seconds=300)
+        return slow(symbol)
+    provider.snapshot = snapshot_taking_five_minutes
+    clock.now = NOW + timedelta(seconds=1000)
+    item = engine.run_cycle()["exits"][0]
+    assert (item["action"], item["trigger"], item["result"]) == ("EXIT", "stop_loss", "FILLED")
+
+
+def test_a_quote_really_older_than_the_limit_is_still_unobservable():
+    engine, manager, broker, provider, clock = build(auto_entries=True)
+    engine.run_cycle()
+    engine.set_config({"auto_entries": False})
+    held = broker.get_positions()[0].contract
+    old = replace(broker.get_quote(held), as_of=NOW - timedelta(seconds=600))
+    provider.quotes_for = lambda contracts: [old]                # the refresh brings nothing newer
+    provider.set_snapshot(snapshot(strike=170.0))                # and the chain no longer covers the held strike
+    assert engine.run_cycle()["exits"][0]["action"] == "UNOBSERVABLE"
