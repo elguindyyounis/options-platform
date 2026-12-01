@@ -69,3 +69,12 @@ Scheduled research runs run in the cloud and cannot see the Mac's database. The 
 reached the server; a plain `KEY=value` (the installer's token line, `OPTPLAT_PAPER_START_CASH`, `OPTPLAT_MAX_POSITION_PCT`,
 `OPTPLAT_MAX_TOTAL_PREMIUM_PCT`) stayed a shell variable. The wrapper now loads it with `set -a`, so both forms work. Effect on
 the owner's Mac: the sizes in config.env now apply, and a changed `OPTPLAT_PAPER_START_CASH` starts a new paper account (account.py).
+
+## Kronos shadow forecaster (optional, 2026-12-01)
+
+Record-only 30-minute forecasts from Kronos-small (github.com/shiyu-coder/Kronos, MIT) on the short-term lane's six names,
+scored by the registered test K1 (`src/optplat/kronos_shadow.py`). It never trades, votes or changes a rule. PyTorch is not
+a platform dependency: install it once with `bash ~/Applications/OptionsPlatform/deploy/install_kronos.sh` (about 1 GB of
+packages plus a 100 MB model), add `OPTPLAT_KRONOS=1` to `config.env` and restart the server. Results: `GET /api/kronos`.
+Turn off by removing the line. With the line set but the add-on missing, bars are still stored and `/api/kronos` says why
+nothing is forecast.

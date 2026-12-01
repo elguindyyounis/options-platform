@@ -3,6 +3,18 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-01 (owner conversation): Kronos shadow forecaster and K1
+
+* Owner asked whether the candlestick repo he shared (github.com/shiyu-coder/Kronos) is used: it was not. It is a
+  forecasting foundation model (MIT, Kronos-small 24.7M parameters), not a pattern reader. Owner agreed to a record-only trial.
+* `kronos_shadow.py`: stores completed 5-minute bars of the six short-term names (`intraday_bars`, 30 days), forecasts the
+  close 30 minutes ahead from up to 400 stored bars in a background thread (`kronos_forecasts`), scores against the stored
+  target bar. K1 registered in code and `docs/EVOLUTION_PLAN.md` before any forecast. Off unless `OPTPLAT_KRONOS=1`;
+  PyTorch and Kronos are not platform dependencies (`deploy/install_kronos.sh`). `GET /api/kronos` (token required).
+* No order, risk, lane rule or auth change. 14 new tests. A smoke run with the real Kronos code (random weights; this
+  workspace cannot reach Hugging Face) recorded a forecast through the real pipeline.
+* Not verified: the real Kronos-small weights, CPU time per forecast on the Mac, the install script on macOS.
+
 ## 2026-11-30: FL1, a pre-registered test for the unusual-flow option lane (with the owner)
 
 * Owner asked for flagged flow to be tested as its own trade source. That lane already exists (`flow-options`) but had

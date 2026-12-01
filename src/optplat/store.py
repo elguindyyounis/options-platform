@@ -186,6 +186,29 @@ CREATE TABLE IF NOT EXISTS market_quotes (
 );
 CREATE INDEX IF NOT EXISTS idx_market_quotes_rec ON market_quotes(recorded_at);
 CREATE INDEX IF NOT EXISTS idx_market_quotes_snap ON market_quotes(snapshot_id);
+CREATE TABLE IF NOT EXISTS intraday_bars (
+    symbol TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    open REAL NOT NULL,
+    high REAL NOT NULL,
+    low REAL NOT NULL,
+    close REAL NOT NULL,
+    volume REAL NOT NULL,
+    fictional INTEGER NOT NULL,
+    PRIMARY KEY (symbol, ts, fictional)
+);
+CREATE TABLE IF NOT EXISTS kronos_forecasts (
+    symbol TEXT NOT NULL,
+    origin_ts TEXT NOT NULL,
+    made_at TEXT NOT NULL,
+    last_close REAL NOT NULL,
+    pred_close REAL NOT NULL,
+    horizon_bars INTEGER NOT NULL,
+    context_bars INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    fictional INTEGER NOT NULL,
+    PRIMARY KEY (symbol, origin_ts, fictional)
+);
 """
 
 
@@ -718,6 +741,53 @@ class Store:
             cur = self._db.execute("DELETE FROM data_issues WHERE ts<?", (before.isoformat(),))
             self._db.commit()
             return cur.rowcount
+
+    # ---- recorded 5-minute bars and Kronos shadow forecasts (research only) ----
+    def record_intraday_bars(self, symbol: str, bars: Iterable[Any], fictional: bool, now: Optional[datetime] = None,
+                             keep_days: int = 30) -> int:
+        """Store completed 5-minute bars (``ts`` = bar start, UTC). A bar already stored is left as it was. Bars older
+        than ``keep_days`` before ``now`` are dropped."""
+        rows = [(symbol, b.ts.isoformat(), b.open, b.high, b.low, b.close, b.volume, int(fictional)) for b in bars]
+        cutoff = ((now or utcnow()) - timedelta(days=keep_days)).isoformat()
+        with self._lock:
+            cur = self._db.executemany("INSERT OR IGNORE INTO intraday_bars VALUES (?,?,?,?,?,?,?,?)", rows)
+            self._db.execute("DELETE FROM intraday_bars WHERE ts < ?", (cutoff,))
+            self._db.commit()
+            return cur.rowcount
+
+    def intraday_history(self, symbol: str, fictional: bool, limit: int = 400) -> list[dict[str, Any]]:
+        """The newest ``limit`` stored bars for a symbol, oldest first."""
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM intraday_bars WHERE symbol=? AND fictional=? ORDER BY ts DESC LIMIT ?",
+                                    (symbol, int(fictional), max(1, min(limit, 5000)))).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+    def intraday_bar_at(self, symbol: str, ts: datetime, fictional: bool) -> Optional[dict[str, Any]]:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM intraday_bars WHERE symbol=? AND ts=? AND fictional=?",
+                                   (symbol, ts.isoformat(), int(fictional))).fetchone()
+        return dict(row) if row else None
+
+    def record_kronos_forecast(self, symbol: str, origin_ts: datetime, made_at: datetime, last_close: float,
+                               pred_close: float, horizon_bars: int, context_bars: int, model: str, fictional: bool) -> bool:
+        with self._lock:
+            cur = self._db.execute("INSERT OR IGNORE INTO kronos_forecasts VALUES (?,?,?,?,?,?,?,?,?)",
+                                   (symbol, origin_ts.isoformat(), made_at.isoformat(), last_close, pred_close,
+                                    horizon_bars, context_bars, model, int(fictional)))
+            self._db.commit()
+            return cur.rowcount == 1
+
+    def has_kronos_forecast(self, symbol: str, origin_ts: datetime, fictional: bool) -> bool:
+        with self._lock:
+            row = self._db.execute("SELECT 1 FROM kronos_forecasts WHERE symbol=? AND origin_ts=? AND fictional=?",
+                                   (symbol, origin_ts.isoformat(), int(fictional))).fetchone()
+        return row is not None
+
+    def kronos_forecasts(self, fictional: bool, limit: int = 20000) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM kronos_forecasts WHERE fictional=? ORDER BY origin_ts LIMIT ?",
+                                    (int(fictional), max(1, min(limit, 100000)))).fetchall()
+        return [dict(r) for r in rows]
 
     # ---- key/value state ---------------------------------------------
     def get_state(self, key: str, default: str = "") -> str:
