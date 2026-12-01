@@ -96,7 +96,7 @@ def test_gap_go_and_gap_fade_read_the_first_half_hour():
 def test_a_random_walk_produces_no_candidate():
     bars = {s: random_walk_days(seed=k) for k, s in enumerate(["AAA", "BBB", "CCC"])}
     rep = il.evaluate(bars, fictional=True)
-    assert rep["fictional"] and rep["candidates"] == 0 and rep["tried"] == 2 * len(il.SETUPS)
+    assert rep["fictional"] and rep["candidates"] == 0 and rep["tried"] == 2 * len(il.SETUPS) + len(il.PUBLISHED)
     assert "FICTIONAL" in rep["note"] and rep["holdout_from"] is not None
 
 
@@ -191,3 +191,54 @@ def test_api_runs_in_the_background_and_needs_the_token():
         assert c.get("/api/intraday-lab", headers={"X-API-Token": token}).json()["report"] is None
         assert c.post("/api/intraday-lab/run", headers={"X-API-Token": token}).json()["started"] in (True, False)
     runner.stop()
+
+
+# ------------------------------------------------------------ published strategies
+def test_orb5_follows_the_first_bar_with_its_stop_and_skips_a_doji():
+    d0 = date(2026, 9, 1)
+    up = il.sessions(session_bars(d0, [100.5] + [100.6 + 0.01 * k for k in range(77)], spread=0.0))[0]
+    up.bars[0] = IntradayBar(up.bars[0].ts, 100.0, 100.6, 99.9, 100.5, 1000)  # first bar up: long, stop at 99.9
+    assert il.orb5_signal(up, 0) == 1 and il.orb5_signal(up, 1) == 0
+    k, px, why = il.orb5_exit(up, 0, 1, None, up.bars[0].close)
+    assert why in ("close", "target") and px >= 100.5
+    flat = il.sessions(session_bars(d0, [100.0] * 78))[0]
+    flat.bars[0] = IntradayBar(flat.bars[0].ts, 100.0, 100.2, 99.8, 100.0, 1000)
+    assert il.orb5_signal(flat, 0) == 0  # doji: no trade
+    down = il.sessions(session_bars(d0, [100.5] + [99.0] * 77, spread=0.0))[0]
+    down.bars[0] = IntradayBar(down.bars[0].ts, 100.0, 100.6, 99.9, 100.5, 1000)
+    k, px, why = il.orb5_exit(down, 0, 1, None, 100.5)
+    assert why == "stop" and px == 99.9 and k == 1
+
+
+def test_noise_area_uses_14_prior_sessions_and_checks_only_on_the_half_hour():
+    days_ = weekdays(date(2026, 9, 1), 16)
+    bars = []
+    for d in days_[:15]:
+        bars += session_bars(d, [100.0 + 0.1 * ((k % 2) * 2 - 1) for k in range(78)])  # +-0.1% wiggle: noise ~0.1%
+    bars += session_bars(days_[15], [100.0] * 6 + [101.0 + 0.01 * k for k in range(72)])  # breaks out at 10:00
+    ds = il.sessions(bars)
+    ctx = il.noise_prepare(ds)
+    assert ds[0].day not in ctx and ds[14].day in ctx  # needs 14 prior sessions
+    last = ds[-1]
+    fired = [last.t[i] for i in range(len(last.bars)) if il.noise_signal(last, i, ctx)]
+    assert fired and all(t.minute in (25, 55) for t in fired) and fired[0] >= time(9, 55)
+    i = last.t.index(fired[0])
+    assert il.noise_signal(last, i, ctx) == 1
+    k, px, why = il.noise_exit(last, i, 1, ctx, last.bars[i].close)
+    assert why == "close" and px == last.bars[-1].close  # the trend held all day: never trailed out
+
+
+def test_published_setups_use_a_coin_flip_direction_baseline_on_their_own_names():
+    bars = {s: random_walk_days(seed=k) for k, s in enumerate(["SPY", "QQQ", "AAPL"])}
+    rep = il.evaluate(bars, fictional=True, setups=il.PUBLISHED)
+    assert rep["tried"] == 2 and len(rep["results"]) == 2
+    for r in rep["results"]:
+        assert r["symbols"] == ["QQQ", "SPY"] and r["direction"].startswith("long and short")
+        assert r["random_holdout"]["null"] == "direction" and r["source"]
+    assert rep["candidates"] == 0
+
+
+def test_options_cost_bars_grow_with_the_hold_and_short_dated_decay_dominates_long_holds():
+    short, long_ = il._hurdles(6), il._hurdles(78)   # 30 minutes vs all day
+    assert all(long_[k] > short[k] for k in il.OPTION_BARS)
+    assert long_["0-2 DTE"] > 3 * long_["7-14 DTE"]   # an all-day hold in a 0-2 day option pays far more decay
