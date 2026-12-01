@@ -138,7 +138,8 @@ class OwnIBKRFeed:
                 return self.snapshot(params["symbol"], int(params.get("min_dte", 7)), int(params.get("max_dte", 730)),
                                      int(params.get("max_expiries", 4)))
             if resource == "history":
-                return self.history(params["symbol"], params.get("interval", "1 day"))
+                return self.history(params["symbol"], params.get("interval", "1 day"),
+                                    completed_only=bool(params.get("completed_only")))
             if resource == "quotes":
                 return {"rows": self.quotes([self._key(c) for c in json.loads(params["contracts"])])}
             if resource == "execution-quote":
@@ -255,15 +256,17 @@ class OwnIBKRFeed:
             if params.get("interval", "1 day") == "5 mins":
                 hit = self._cache.get(("hist", sym, "5 mins"))
                 return not (hit and self._mono() - hit[0] <= INTRADAY_TTL_S)
-            return self._daily_get(sym) is None
+            return self._daily_get(sym, completed_only=bool(params.get("completed_only"))) is None
         return resource == "execution-quote"
 
     # ---- daily bars: memory, then disk, then IBKR ----------------------------------------------------------------
-    def _daily_fresh(self, fetched: datetime) -> bool:
+    def _daily_fresh(self, fetched: datetime, completed_only: bool = False) -> bool:
+        """``completed_only``: the caller drops today's still-forming bar (the scanner, swing, next session), so bars
+        fetched since the last close stay good all session; refreshing ~200 names every 2 hours only spent the budget."""
         now = self._clock()
         if fetched > now + timedelta(seconds=60) or fetched < last_settled_close(now):
             return False          # a session closed since: a completed bar is missing
-        if is_open(now) and ((now - fetched).total_seconds() > DAILY_SESSION_REFRESH_S
+        if not completed_only and is_open(now) and ((now - fetched).total_seconds() > DAILY_SESSION_REFRESH_S
                              or fetched < datetime.combine(now.astimezone(NY).date(), OPEN, NY)):
             return False          # today's bar is still forming (or did not exist yet when these were fetched)
         return True
@@ -273,7 +276,7 @@ class OwnIBKRFeed:
             return None
         return self._cache_dir / f"{sym}.json"
 
-    def _daily_get(self, sym: str) -> Optional[dict]:
+    def _daily_get(self, sym: str, completed_only: bool = False) -> Optional[dict]:
         hit = self._daily.get(sym)
         if hit is None:
             path = self._daily_path(sym)
@@ -287,7 +290,7 @@ class OwnIBKRFeed:
                         self._daily[sym] = hit
             except Exception:  # noqa: BLE001 - an unreadable cache file is a miss, never an error
                 hit = None
-        return hit[1] if hit is not None and self._daily_fresh(hit[0]) else None
+        return hit[1] if hit is not None and self._daily_fresh(hit[0], completed_only) else None
 
     def _daily_put(self, sym: str, value: dict) -> None:
         at = self._clock()
@@ -366,7 +369,7 @@ class OwnIBKRFeed:
         return out
 
     # ---- resources ------------------------------------------------------------------------------------------------
-    def history(self, symbol: str, interval: str = "1 day") -> dict:
+    def history(self, symbol: str, interval: str = "1 day", completed_only: bool = False) -> dict:
         intraday = interval == "5 mins"
 
         def make() -> dict:
@@ -391,7 +394,7 @@ class OwnIBKRFeed:
             return {"symbol": symbol, "interval": interval, "bars": rows}
         if intraday:
             return self._cached(("hist", symbol, interval), INTRADAY_TTL_S, make)
-        found = self._daily_get(symbol)
+        found = self._daily_get(symbol, completed_only)
         if found is None:
             found = make()
             self._daily_put(symbol, found)

@@ -143,11 +143,13 @@ class IBKRWithYahooFallback(MarketDataProvider):
     def snapshot_window(self, symbol: str, min_dte: int, max_dte: int, max_expiries: int = 4) -> MarketSnapshot:
         return self._chain(symbol, lambda p: p.snapshot_window(symbol, min_dte, max_dte, max_expiries))
 
-    def daily_bars(self, symbols: Sequence[str], months: int = 2) -> dict[str, list[Any]]:
+    def daily_bars(self, symbols: Sequence[str], months: int = 2, completed_only: bool = False) -> dict[str, list[Any]]:
         try:
-            out = dict(self.primary.daily_bars(symbols, months))
+            out = dict(self.primary.daily_bars(symbols, months, completed_only=completed_only)
+                       if completed_only else self.primary.daily_bars(symbols, months))
         except Exception:  # noqa: BLE001
             out = {}
+        held = set(getattr(self.primary, "last_daily_held", ()) or ())
         for s in symbols:
             if out.get(s):
                 self._record("daily_bars", s, "ibkr", len(out[s]))
@@ -161,8 +163,9 @@ class IBKRWithYahooFallback(MarketDataProvider):
             for s in missing:
                 if got.get(s):
                     out[s] = got[s]
-                    self._note("daily_bars", s, "IBKR had no bars")
-                    self._record("daily_bars", s, "yahoo", len(got[s]), "IBKR had no bars")
+                    why = "IBKR daily-bar budget used this round" if s in held else "IBKR had no bars"
+                    self._note("daily_bars", s, why)
+                    self._record("daily_bars", s, "yahoo", len(got[s]), why)
         return out
 
     def intraday_bars(self, symbol: str) -> list[Any]:
