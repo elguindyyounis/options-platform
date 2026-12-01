@@ -3,6 +3,20 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-02 (owner conversation): simplify, step 1, losing lanes paused
+
+* Owner approved the simplification (SPY/QQQ plus published strategies; everything else off or record-only) and asked to
+  keep an options lane on single names and the lanes that are "almost there".
+* `lane_control.py`: `swing-options-aggr` (-$10,032), `swing-options-base` (0 closed), `swing-pullback` (1 win in 12,
+  -$1,105) and `shortterm-ema9-vwap` (33 trades, -$16) open no new trades. Open trades keep their normal exits. Shown as
+  `paused` on `/api/optlanes` and `/api/alltrades`. `OPTPLAT_PAUSED_LANES` can pause more, never unpause these.
+  Pausing only removes entries (tightening).
+* Kept running unchanged: short-term options aggr/base/frozen, 10x challenge, $1,000 account, flow options (single
+  names, FL1), the main account (owner 2026-11-30: both books stay), the committee as it is.
+* Tests: lane-logic tests run with the owner pauses lifted (`tests/conftest.py`); `tests/test_lane_control.py` keeps
+  them and checks a paused lane opens nothing and still closes on its stop. 1210 pass. Not verified: live on the Mac.
+* Merged by the agent with the owner in the conversation (rule 6).
+
 ## 2026-12-02 (owner conversation): intraday strategy lab; the current rules fail a backtest
 
 * Owner: test "if you buy at this time with this strategy, are we profitable?" on price history before paper trading,

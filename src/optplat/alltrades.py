@@ -133,12 +133,14 @@ def build_all(manager: Any, store: Any, fictional: bool, now: datetime, option_l
     sources: dict[str, dict[str, Any]] = {}
     for r in rows:
         sources.setdefault(r["source"], {"source": r["source"], "label": r["source_label"], "instrument": r["instrument"]})
+    from .lane_control import paused as lane_paused
     from .lane_hypotheses import ALL_REGISTERED  # display only: which lane has a pre-registered test, and since when
     registered = {h.lane: {"id": h.hid, "first_day": h.first_day.isoformat(), "sample": h.sample} for h in ALL_REGISTERED}
     capital = lane_capital(manager, option_lanes)
     for s in sources.values():
         s.update(summarise([r for r in rows if r["source"] == s["source"]]))
         s["hypothesis"] = registered.get(s["source"])
+        s["paused"] = lane_paused(s["source"])  # owner pause: no new trades, open ones keep their exits
         s["capital"] = capital.get(s["source"])
         cap = (s["capital"] or {}).get("amount")
         s["return_pct"] = round(s["realized_pnl"] / cap * 100, 2) if cap else None

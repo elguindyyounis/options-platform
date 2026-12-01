@@ -20,6 +20,7 @@ from .market_clock import NY
 from .marketdata import IntradayBar, MarketDataProvider
 from .models import utcnow
 from . import fees as fee_mod
+from .lane_control import paused as lane_paused
 from .store import Store
 
 LANE = "shortterm-ema9-vwap"
@@ -163,7 +164,7 @@ class ShortTermLane:
             if self.store.get_state(key, "") == r["bar_ts"].isoformat():
                 continue  # this bar was already judged
             self.store.set_state(key, r["bar_ts"].isoformat())
-            if not (in_entry_window(now) and entry_signal(r)) or len(open_by_symbol) >= MAX_OPEN:
+            if not (in_entry_window(now) and entry_signal(r)) or len(open_by_symbol) >= MAX_OPEN or lane_paused(LANE):
                 continue
             px = round(r["close"] * (1 + SLIPPAGE_PCT / 100), 4)
             qty = int(NOTIONAL_USD // px)
