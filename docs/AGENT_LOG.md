@@ -1632,3 +1632,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Change (`ibkr_feed.OwnIBKRFeed` only): after `BREAKER_TIMEOUTS` (2) timeouts in a row the feed drops the session, reports state `DEGRADED`, and refuses requests with a `FeedError` for `BREAKER_OPEN_S` (60 s), so callers go straight to their fallback; the next request after the pause reconnects. Local ib_async state reads (`isConnected`, `managedAccounts`, `reqMarketDataType`, `disconnect`) no longer count as IBKR answering. `/api/health` market_data gains `breaker_trips` and `breaker_open_s`.
 * Fail-closed: data from the pause is never verified, so entries that need IBKR verification are refused, not assumed. No risk limit, order path, port, client id or account check changed; the order client (`broker/ibkr.py`, client 71) is untouched.
 * Verified: `python -m pytest -q` 1192 passed (4 new; all 4 fail on the old code, checked). Not verified: on the Mac against a real hung Gateway; whether the held TLT 270219C81 quote has a separate cause.
+
+## 2026-12-02 (Claude, owner conversation): the data alarm names a login fight
+
+* Owner, 2026-12-01 23:13-23:32: "Re-login is required ... it keeps on restarting over and over". IBC's log showed "Existing session detected" then "Re-login is required": IBKR allows one session per username, so TWS (or IBKR Desktop or the phone) and the Gateway (IBC, `ExistingSessionDetectedAction=primary`) kept kicking each other off. The password and the Gateway were fine.
+* Change: `optplat.feed_alarm` reads the last 200 KB of the Gateway's log; two or more of those dialogs in 30 minutes, while the market is open, alert with the cause and what to close. Read-only.
+* Account fix for the owner (cannot be done in code): only the Gateway signs in with the paper username; for the owner's own viewing, a second live username, with the paper account sharing market data from a username that is never signed in elsewhere.
+* Verified: `python -m pytest -q` 1216 passed (2 new). Not verified on the Mac.
