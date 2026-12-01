@@ -227,14 +227,53 @@ def test_kill_switch_does_not_stop_exits():
     assert engine.run_cycle()["exits"][0]["result"] == "FILLED"
 
 
-def test_unpriceable_position_pauses_entries():
-    engine, manager, broker, provider, _ = build(symbols=("AAA", "BBB"), auto_entries=True)
+def _one_unpriced_then_bbb(cash, pct):
+    engine, manager, broker, provider, _ = build(symbols=("AAA",), risk=RiskPolicy(max_position_pct=pct, max_total_premium_pct=90),
+                                                 auto_entries=True)
+    broker.cash = broker.starting_cash = cash
     engine.run_cycle()
-    provider.set_snapshot(snapshot(bid=0.0, ask=7.7))
+    assert [p.contract.underlying for p in broker.get_positions()] == ["AAA"]
+    # Like the TLT call: IBKR sends no quote at all for the held contract, so the simulator carries it at cost
+    provider.set_snapshot(snapshot(strike=170.0))
+    broker._quotes.pop(contract())
+    provider.set_snapshot(snapshot("BBB"))
+    engine.set_config({"watchlist": ["AAA", "BBB"]})
+    return engine.run_cycle(), broker
+
+
+def test_unpriceable_position_no_longer_pauses_entries_and_is_counted_as_worthless():
+    """Owner 2026-12-02: one thin held contract (TLT) froze every entry. Entries go on, sized as if it were worth $0."""
+    report, broker = _one_unpriced_then_bbb(100_000.0, 1.0)
+    assert report["exits"][0]["action"] == "UNOBSERVABLE"
+    assert "worth $0" in report["entries_note"] and "paused" not in report["entries_note"]
+    assert sorted(p.contract.underlying for p in broker.get_positions()) == ["AAA", "BBB"]
+
+
+def test_the_unpriced_position_is_held_back_from_sizing():
+    # $1,200 at 50% per position: the ~$513 AAA buy leaves ~$687 cash. Carried at cost, equity is ~$1,200 and a ~$513 BBB
+    # buy fits (50% = ~$600); counted as worthless, equity is ~$687 and 50% = ~$343, so nothing fits.
+    report, broker = _one_unpriced_then_bbb(1_200.0, 50.0)
+    assert [p.contract.underlying for p in broker.get_positions()] == ["AAA"]
+    assert {"symbol": "BBB", "result": "NOTHING_AFFORDABLE_WITHIN_SIZE_CAP"} in report["entries"]
+
+
+def test_an_unpriceable_position_still_pauses_entries_at_a_broker_that_is_not_the_simulator():
+    engine, manager, broker, provider, _ = build(symbols=("AAA",), auto_entries=True)
+    engine.run_cycle()
+
+    class OtherBroker:  # any adapter but the simulator: the engine cannot see how it values a position it cannot price
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    manager.broker = OtherBroker(broker)
+    held = broker.get_positions()[0].contract
+    broker.set_quote(replace(broker.get_quote(held), bid=0.0))
     report = engine.run_cycle()
     assert report["exits"][0]["action"] == "UNOBSERVABLE"
-    assert "entries paused" in report["entries_note"]
-    assert len(broker.get_positions()) == 1
+    assert report["entries_note"] == "A held position cannot be priced: entries paused"
 
 
 def test_resting_exit_is_not_duplicated_on_the_next_cycle():
