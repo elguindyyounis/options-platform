@@ -150,6 +150,9 @@ def size_quantity(account: Account, policy: RiskPolicy, limit_price: float) -> i
 OUTCOME_WINDOW = 50  # cycles kept for the display-only outcome tally
 
 
+LAB_RETRY_MIN = 30  # minutes between intraday-lab attempts after one fails or is missing
+
+
 class TradingEngine:
     def __init__(
         self,
@@ -566,34 +569,47 @@ class TradingEngine:
             return None
 
     def maybe_intraday_lab(self) -> None:
-        """Run the intraday lab once each New York day after 16:15 (and once at start if it never ran), in the
-        background. Each run promotes or pauses paper lab lanes by its own rules (lab_lanes.py). Never raises."""
+        """Run the intraday lab after each New York close (16:15) and whenever it has never run, in the background.
+        Each run promotes or pauses paper lab lanes by its own rules (lab_lanes.py). Never raises.
+
+        Due when the newest report was made before today's 16:15 cutoff (fixed 2026-12-02: a per-day flag let a midday
+        run use up the after-close slot, and the first nightly run never happened). A failed or missing run is retried
+        after LAB_RETRY_MIN minutes; the error is kept for GET /api/intraday-lab."""
         try:
+            import json as _json
             import threading as _t
-            from datetime import time as _time
+            from datetime import datetime as _dt, time as _time, timedelta as _td
 
             from . import context, intraday_lab
             from .market_clock import NY
 
             now = self.clock().astimezone(NY)
-            ran = self.store.get_state("intraday_lab_day", "")
-            never = not self.store.get_state("intraday_lab_latest", "")
-            if not (never or (ran != now.date().isoformat() and now.time() >= _time(16, 15))):
+            raw = self.store.get_state("intraday_lab_latest", "")
+            made = _dt.fromisoformat(_json.loads(raw)["generated_at"]).astimezone(NY) if raw else None
+            cutoff = _dt.combine(now.date(), _time(16, 15), NY)
+            if made is not None and not (now >= cutoff and made < cutoff):
                 return
             if getattr(self, "_lab_thread", None) is not None and self._lab_thread.is_alive():
                 return
-            self.store.set_state("intraday_lab_day", now.date().isoformat())
+            tried = self.store.get_state("intraday_lab_attempt_at", "")
+            if tried and now - _dt.fromisoformat(tried) < _td(minutes=LAB_RETRY_MIN):
+                return
+            self.store.set_state("intraday_lab_attempt_at", now.isoformat())
 
             def work() -> None:
                 try:
                     intraday_lab.run_and_store(self.store, context.CORE, self.provider.fictional)
+                    self.store.set_state("intraday_lab_error", "")
                 except Exception as exc:  # noqa: BLE001
-                    self.store.set_state("intraday_lab_error", f"{type(exc).__name__}: {str(exc)[:160]}")
+                    self.store.set_state("intraday_lab_error", f"{now.isoformat()} {type(exc).__name__}: {str(exc)[:160]}")
 
             self._lab_thread = _t.Thread(target=work, name="intraday-lab-nightly", daemon=True)
             self._lab_thread.start()
-        except Exception:  # noqa: BLE001
-            return
+        except Exception as exc:  # noqa: BLE001
+            try:
+                self.store.set_state("intraday_lab_error", f"scheduler {type(exc).__name__}: {str(exc)[:160]}")
+            except Exception:  # noqa: BLE001
+                pass
 
     def maybe_kronos(self) -> None:
         """Kronos shadow forecasts (K1), when switched on and the market is open. Record-only; never raises."""
