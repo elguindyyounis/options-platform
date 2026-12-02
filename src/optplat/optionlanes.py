@@ -193,6 +193,38 @@ def pick_contract(snap: MarketSnapshot, right: Right, now: datetime, p: Params, 
     return best[1] if best else None
 
 
+def why_no_pick(snap: MarketSnapshot, right: Right, now: datetime, p: Params, max_ask: Optional[float] = None) -> str:
+    """Which limit removed each candidate, in pick_contract's order, so a skipped entry says why (2026-12-02: the lab
+    lanes' first signals were all skipped as "no put met the limits" with no way to tell which limit)."""
+    n = {"in window": 0, "no usable bid/ask": 0, "ask over cap": 0, "spread": 0, "open interest unknown": 0,
+         "open interest low": 0, "volume unknown": 0, "volume low": 0, "strike too far": 0}
+    expiries = sorted({(r.contract.expiry - now.date()).days for r in snap.rows if r.contract.right is right})
+    for r in snap.rows:
+        if r.contract.right is not right or not p.dte_min <= (r.contract.expiry - now.date()).days <= p.dte_max:
+            continue
+        n["in window"] += 1
+        if not (r.bid > 0 and r.ask >= r.bid and r.ask >= p.min_ask):
+            n["no usable bid/ask"] += 1
+        elif max_ask is not None and r.ask > max_ask:
+            n["ask over cap"] += 1
+        elif (r.ask - r.bid) / r.ask * 100 > p.max_spread_pct:
+            n["spread"] += 1
+        elif r.open_interest is None:
+            n["open interest unknown"] += 1
+        elif r.open_interest < p.min_oi:
+            n["open interest low"] += 1
+        elif r.volume is None:
+            n["volume unknown"] += 1
+        elif r.volume < p.min_volume:
+            n["volume low"] += 1
+        else:
+            n["strike too far"] += 1
+    kind = "calls" if right is Right.CALL else "puts"
+    parts = ", ".join(f"{k} {v}" for k, v in n.items() if v and k != "in window")
+    return (f"{n['in window']} {kind} in {p.dte_min}-{p.dte_max} DTE (chain has {kind} at DTE {expiries[:6]})"
+            + (f": {parts}" if parts else "") + f"; source {snap.source}")
+
+
 def short_signal(r: dict[str, Any], p: Params) -> Optional[str]:
     if st_mod.entry_signal(r):
         return "C"
@@ -425,7 +457,8 @@ class OptionLane:
         row = pick_contract(chk.snapshot, Right(right), now, p, verify_later=needs_check and hasattr(self.provider, "execution_quote"),
                             max_ask=self.max_ask)
         if row is None:
-            out["skips"].append(f"{sym}: no {'call' if right == 'C' else 'put'} met the expiry, spread and open interest limits")
+            out["skips"].append(f"{sym}: no {'call' if right == 'C' else 'put'} met the expiry, spread and open interest limits"
+                                f" ({why_no_pick(chk.snapshot, Right(right), now, p, self.max_ask)})")
             return None
         shadow.follow_lane_pick(self.store, chk.snapshot, row, now, self.provider.fictional, p.lane, p.label, self.calendar, self.feed.regime)
         verified: dict[str, Any] = {}

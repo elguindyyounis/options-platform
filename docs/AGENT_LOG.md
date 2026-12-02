@@ -3,6 +3,18 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-02 (scheduled follow-up): lab-lane signals fired but every entry was skipped; skip now says why
+
+* Live check 13:30 New York (build 47c5a44, #169 live): the lab lanes' signals DID fire (gap-go short 10:03 on AVGO,
+  GOOGL, NVDA, TSLA; orb-30 short 10:34 on AVGO, QQQ) and every entry was skipped "no put met the expiry, spread and open
+  interest limits". Not believable for NVDA/TSLA/QQQ 7-14 DTE puts, but the cause is not visible from here: the own
+  IBKR feed quotes only the 3 strikes nearest spot in the one expiry nearest 14 DTE, open interest is filled from Yahoo
+  only for some rows (e.g. SPY 11 of 24), and volume may be missing on streamed rows.
+* `optionlanes.why_no_pick`: a skipped entry now lists how many contracts were in the window and which limit removed
+  each (no bid/ask, ask cap, spread, open interest unknown/low, volume unknown/low, strike), the DTEs the chain had, and
+  the source. Every lane gets it. Test added. Next check reads these at the 2026-12-03 open and fixes the real cause.
+* Merged by the agent (owner: fix your own failures; rule 6).
+
 ## 2026-12-02 (scheduled follow-up, owner conversation): lab lanes skipped their own signals (own bug, fixed)
 
 * 11:16 New York, first session of `lab-gap-go-short` and `lab-orb-30-short`: both active, 0 trades, and no way to see

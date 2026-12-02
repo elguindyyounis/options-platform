@@ -125,3 +125,21 @@ def test_the_report_shows_each_lab_lanes_last_check():
     lanes.step()
     row = lanes.report(box[0])["lanes"][0]
     assert row["last_check"] is not None and row["last_check"]["opened"] == 1 and row["last_tried"] is not None
+
+
+def test_a_skipped_entry_says_which_limit_removed_each_contract():
+    """2026-12-02: every first lab-lane signal was skipped as 'no put met the limits' with no reason. Now it says."""
+    from optplat.marketdata import ChainRow, MarketSnapshot
+    from optplat.models import OptionContract, Right
+
+    now = T0
+    exp = (now + timedelta(days=9)).date()
+    rows = (ChainRow(OptionContract("NVDA", exp, Right.PUT, 150.0), 4.0, 4.1, None, 500, 0.4),     # volume unknown
+            ChainRow(OptionContract("NVDA", exp, Right.PUT, 152.5), 5.0, 5.1, 300, None, 0.4),     # OI unknown
+            ChainRow(OptionContract("NVDA", exp, Right.PUT, 147.5), 3.0, 4.0, 300, 500, 0.4))      # spread 25%
+    snap = MarketSnapshot("NVDA", 150.0, (150.0,), rows, now, "ibkr-own", False)
+    p = ll.params_for("lab-x", {"setup": "orb-30", "direction": "short (puts)", "option": "7-14 DTE",
+                                "promoted_at": now.isoformat(), "symbols": ["NVDA"]})
+    assert ol.pick_contract(snap, Right.PUT, now, p, verify_later=True) is None
+    why = ol.why_no_pick(snap, Right.PUT, now, p)
+    assert "3 puts in 7-14 DTE" in why and "volume unknown 1" in why and "open interest unknown 1" in why and "spread 1" in why
