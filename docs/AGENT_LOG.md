@@ -3,6 +3,19 @@
 Append-only. One entry per agent run: date, what changed, what was verified, what was not.
 
 
+## 2026-12-02 (scheduled follow-up, owner conversation): lab lanes skipped their own signals (own bug, fixed)
+
+* 11:16 New York, first session of `lab-gap-go-short` and `lab-orb-30-short`: both active, 0 trades, and no way to see
+  why (their checks were stored but not shown).
+* Cause found in code: each check looked only at the NEWEST completed bar. Both setups fire once a day on the first bar
+  beyond a level, so when two bars arrived between checks, or bars came late in a batch (5-minute bars for the 6
+  non-core names come from Yahoo when the IBKR share is used: 63 refusals in 10 minutes), the signal bar was never seen
+  again. Fix: every bar since the last finished one is examined (fresh ones only, 30 minutes); the first signal is tried,
+  retried up to 3 checks. `GET /api/lab-lanes` now shows each lane's `last_check` and `last_tried`.
+* Regression test replays it (signal on the 10:00 bar, checked at 10:10 with the 10:05 bar newest); it fails on the old
+  code. Not verified live: whether today's names did break their opening range before this reaches the Mac.
+* Merged by the agent (owner standing instruction: fix your own failures; rule 6).
+
 ## 2026-12-02 (owner conversation follow-up): the nightly lab run never fired (own bug, fixed); first lab lanes promoted
 
 * 16:46 New York 2026-12-01: the newest intraday-lab report was still the 12:57 one, so the first after-close run had not

@@ -172,33 +172,46 @@ class LabLane(OptionLane):
                 self._lab_exit(t, d, ctx, marks.get(t["open_payload"]["contract"]), now, out, held)
             if d is None:
                 continue
-            i = len(d.bars) - 1
-            if (now - (d.bars[i].ts + timedelta(minutes=5))).total_seconds() > MAX_BAR_AGE_S:
+            self._entries_for(sym, d, ctx, now, out, held, marks)
+
+    def _entries_for(self, sym: str, d: il.Day, ctx: Any, now: datetime, out: dict[str, Any],
+                     held: list[dict[str, Any]], marks: dict[str, tuple[float, float]]) -> None:
+        """Look at EVERY bar completed since the last one this lane finished, not only the newest (fixed 2026-12-02: both
+        promoted setups fire once a day, on the first bar beyond a level, so a check that saw two new bars at once, or
+        bars that arrived late in a batch, skipped the signal for good and the lanes made no trade). The first fresh
+        signal is tried; a failed entry is retried on later checks up to ENTRY_TRIES times."""
+        st = self.setup
+        key = f"lablane_bar:{self.p.lane}:{sym}"
+        done = self.store.get_state(key, "")
+        for i, b in enumerate(d.bars):
+            bar = b.ts.isoformat()
+            if done and bar <= done:
                 continue
-            key = f"lablane_bar:{self.p.lane}:{sym}"
-            bar = d.bars[i].ts.isoformat()
-            if self.store.get_state(key, "") == bar:
+            if (now - (b.ts + timedelta(minutes=5))).total_seconds() > MAX_BAR_AGE_S:
+                self.store.set_state(key, done := bar)       # too old to act on now
                 continue
             if st.window and not il._in_window(d, i):
-                self.store.set_state(key, bar)
+                self.store.set_state(key, done := bar)
                 continue
             side = st.signal(d, i, ctx) if (st.uses_prior or st.prepare) else st.signal(d, i)
             if side not in self.sides:
-                self.store.set_state(key, bar)
+                self.store.set_state(key, done := bar)
                 continue
             if not self._may_open(sym, held, marks):
-                self.store.set_state(key, bar)
+                self.store.set_state(key, done := bar)
                 out["skipped"] += 1
+                out["skips"].append(f"{sym}: signal at {d.t[i].strftime('%H:%M')} but the lane is full or paused")
                 continue
             made = self._enter(sym, "C" if side > 0 else "P", now, out,
-                               {"bar": bar, "close": round(d.bars[i].close, 4), "setup": st.name, "side": side}, held)
+                               {"bar": bar, "close": round(b.close, 4), "setup": st.name, "side": side}, held)
             tries_key = f"lablane_tries:{self.p.lane}:{sym}"
             prev, _, n = self.store.get_state(tries_key, "").partition("|")
             n = (int(n) if prev == bar and n.isdigit() else 0) + 1
             if made or n >= ENTRY_TRIES:
-                self.store.set_state(key, bar)
+                self.store.set_state(key, done := bar)
             else:
                 self.store.set_state(tries_key, f"{bar}|{n}")
+            return                                            # one signal per name per check; retry or move on next time
 
     def _lab_exit(self, t: dict[str, Any], d: Optional[il.Day], ctx: Any, mark: Optional[tuple[float, float]],
                   now: datetime, out: dict[str, Any], held: list[dict[str, Any]]) -> None:
@@ -252,7 +265,11 @@ class LabLanes:
         for lid, entry in sorted(reg.items()):
             trades = self.store.lane_trades(lid, bool(entry.get("fictional")), 2000)
             n, total = net_after_fees(trades)
+            last = self.store.get_state(f"optlane_last_result:{lid}", "")
+            tried = self.store.get_state(f"optlane_last_tried:{lid}", "")
             rows.append({"lane": lid, **{k: v for k, v in entry.items() if k != "holdout"}, "closed": n,
                          "open": sum(1 for t in trades if t["closed_at"] is None), "net_after_fees": total,
-                         "lab_holdout": entry.get("holdout")})
+                         "lab_holdout": entry.get("holdout"),
+                         "last_check": json.loads(last) if last else None,     # what the last check did and why
+                         "last_tried": json.loads(tried) if tried else None})  # the last check that did or hit something
         return {"lanes": rows, "rules": __doc__.split("Rules, fixed 2026-12-02 before any lab lane exists:")[1].strip()}
