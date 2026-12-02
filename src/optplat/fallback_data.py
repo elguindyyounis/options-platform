@@ -17,8 +17,11 @@ The owner said IBKR is preferred and Yahoo should be used only when there is rea
 """
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import replace
 from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 from .market_clock import NY
@@ -27,13 +30,15 @@ from .models import OptionContract, Quote
 
 
 FALLBACK_SOURCE = "yahoo-fallback"
+OI_EMPTY_RETRY_S = 900
 
 
 class IBKRWithYahooFallback(MarketDataProvider):
     execution_veto = True
 
     def __init__(self, primary: MarketDataProvider, fallback_factory: Callable[[], MarketDataProvider],
-                 clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
+                 clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                 oi_cache_path: Optional[str] = None) -> None:
         self.primary = primary
         self._factory = fallback_factory
         self._fallback: Optional[MarketDataProvider] = None
@@ -46,6 +51,13 @@ class IBKRWithYahooFallback(MarketDataProvider):
         # The data feed record (owner, 2026-11-30): per (kind, symbol) where the newest data came from and why.
         self.feed: dict[tuple[str, str], dict[str, Any]] = {}
         self._oi: dict[tuple[str, date, date], dict[tuple[date, str, float], int]] = {}  # (symbol, NY day, expiry)
+        # 2026-12-02: an empty Yahoo answer (a hiccup or rate limit) was kept all day, so those contracts failed "not
+        # reported" until tomorrow; it is now asked again after OI_EMPTY_RETRY_S. Good answers are kept on disk for the
+        # New York day (prior-session open interest does not change), so a restart does not ask Yahoo for every name
+        # again: that made the first cycle after a restart take 8-11 minutes.
+        self._oi_empty_at: dict[tuple[str, date, date], datetime] = {}
+        self._oi_path = Path(oi_cache_path) if oi_cache_path else None
+        self._load_oi()
         self.oi_filled: dict[str, dict[str, Any]] = {}  # per symbol: rows given Yahoo open interest, and when
 
     # ---- the order path: IBKR only, never Yahoo
@@ -113,17 +125,27 @@ class IBKRWithYahooFallback(MarketDataProvider):
         reader = getattr(yahoo, "open_interest", None)
         if not callable(reader):
             return snap
-        day = self._clock().astimezone(NY).date()
-        want = [e for e in missing if (symbol, day, e) not in self._oi]
+        now = self._clock()
+        day = now.astimezone(NY).date()
+        want = [e for e in missing if (symbol, day, e) not in self._oi
+                or (not self._oi[(symbol, day, e)] and (now - self._oi_empty_at.get((symbol, day, e), now)).total_seconds()
+                    >= OI_EMPTY_RETRY_S)]
         if want:
             try:
                 got = reader(symbol, want)
             except Exception:  # noqa: BLE001 - no open interest means the rows stay unknown (and fail), never a crash
                 return snap
             for e in want:
-                self._oi[(symbol, day, e)] = {k: v for k, v in got.items() if k[0] == e}
+                found = {k: v for k, v in got.items() if k[0] == e}
+                self._oi[(symbol, day, e)] = found
+                if found:
+                    self._oi_empty_at.pop((symbol, day, e), None)
+                else:
+                    self._oi_empty_at[(symbol, day, e)] = now
             for k in [k for k in self._oi if k[1] != day]:
                 del self._oi[k]
+                self._oi_empty_at.pop(k, None)
+            self._save_oi(day)
         rows, filled = [], 0
         for r in snap.rows:
             if r.open_interest is None:
@@ -136,6 +158,33 @@ class IBKRWithYahooFallback(MarketDataProvider):
         self.oi_filled[symbol] = {"rows": filled, "of": len(snap.rows), "source": "yahoo prior-session open interest",
                                   "at": self._clock().isoformat()}
         return replace(snap, rows=tuple(rows)) if filled else snap
+
+    def _save_oi(self, day: date) -> None:
+        if self._oi_path is None:
+            return
+        rows = [[s, e.isoformat(), [[k[1], k[2], v] for k, v in oi.items()]]
+                for (s, d, e), oi in self._oi.items() if d == day and oi]
+        try:
+            self._oi_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._oi_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"day": day.isoformat(), "rows": rows}))
+            os.replace(tmp, self._oi_path)
+        except OSError:
+            pass                      # memory still works; a restart just asks Yahoo again
+
+    def _load_oi(self) -> None:
+        if self._oi_path is None:
+            return
+        try:
+            raw = json.loads(self._oi_path.read_text())
+            day = date.fromisoformat(raw["day"])
+            if day != self._clock().astimezone(NY).date():
+                return                # yesterday's figures: today's prior session is a different one
+            for symbol, exp, items in raw["rows"]:
+                e = date.fromisoformat(exp)
+                self._oi[(str(symbol), day, e)] = {(e, str(r), float(k)): int(v) for r, k, v in items}
+        except (OSError, ValueError, KeyError, TypeError):
+            return                    # a missing or broken file is no cache, never an error
 
     def snapshot(self, symbol: str) -> MarketSnapshot:
         return self._chain(symbol, lambda p: p.snapshot(symbol))

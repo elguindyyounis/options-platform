@@ -168,7 +168,8 @@ def main() -> None:
         if os.environ.get("OPTPLAT_DATA_FALLBACK", "yahoo") == "yahoo":
             # Owner decision 2026-11-27: Yahoo only where IBKR has no research data; never for order quotes.
             from .fallback_data import IBKRWithYahooFallback
-            provider = IBKRWithYahooFallback(provider, YahooDataProvider)
+            provider = IBKRWithYahooFallback(provider, YahooDataProvider,
+                                             oi_cache_path=str(Path(cache_dir) / "yahoo_open_interest.json"))
         elif os.environ.get("OPTPLAT_DATA_FALLBACK") != "none":
             sys.exit("OPTPLAT_DATA_FALLBACK must be 'yahoo' or 'none'")
     else:

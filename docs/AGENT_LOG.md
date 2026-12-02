@@ -1761,3 +1761,9 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * While checking #163/#166 live, every main-account rejection read "volume or open interest not reported", which could be IBKR's streamed volume (#163) or Yahoo's prior-session open interest (Yahoo filled 0 of 6 for AVGO, GOOGL and NVDA on some reads). The message could not tell them apart.
 * Change (display only; proposals unchanged, still fail-closed): "volume not reported by IBKR" vs "open interest not found (Yahoo's prior-session figure)". The existing test now asserts each separately.
 * Verified: `python -m pytest -q` passes. Merged by the agent (rule 6).
+
+## 2026-12-02 22:15 Bangkok (Claude): Yahoo open interest — empty answers retried, good answers kept on disk for the day
+
+* Live 2026-12-02: Yahoo's prior-session open interest filled 0 of 6 rows for AVGO, GOOGL and NVDA on some reads, and an empty answer was cached for the whole New York day, so those contracts failed "not reported" all day. The first cycle after each restart also took 8-11 minutes because every name asked Yahoo again (~35 s each).
+* Change (`fallback_data`): an empty answer for an expiry is asked again after 15 minutes; non-empty answers are written to `ibkr_cache/yahoo_open_interest.json` and reloaded the same New York day (prior-session open interest does not change during the day). A missing or broken file is no cache.
+* Verified: `python -m pytest -q` 1257 passed (2 new; they fail on the old code). Not verified live yet. Merged by the agent (rule 6).
