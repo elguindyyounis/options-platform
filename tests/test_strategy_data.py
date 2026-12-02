@@ -176,7 +176,9 @@ def test_explain_separates_unreported_volume_oi_from_low_values():
     s = LiquidTrendStrategy()
     rows = [row(160, vol=None), row(161, oi=None), row(162, vol=1)]
     text = s.explain_no_proposal(snap(UP, rows), NOW)
-    assert "2 volume or open interest not reported by the data provider" in text
+    # 2026-12-02: the two causes are named apart (volume is IBKR's, open interest Yahoo's prior-session figure).
+    assert "1 volume not reported by IBKR" in text
+    assert "1 open interest not found" in text
     assert "1 volume or open interest too low" in text
     assert s.propose(snap(UP, rows), NOW) == []  # unknown stays fail-closed: still never proposed
 

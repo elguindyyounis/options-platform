@@ -1755,3 +1755,9 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Open check of #163: cycle 21 s (was 5-11 min), TLT priced, stale snapshots 0, empty chains 1 (was 5). But every main-account contract failed "volume or open interest not reported" (9 of 9 per name; before #163 mostly "too low"): the stream stopped once bid/ask arrived, before IBKR's volume tick, and a missing volume fails closed. My miss: #163's test fakes sent volume with the quote.
 * Fix: an option counts as quoted only with a bid, an ask and a volume; without volume after 3 s it falls back to the snapshot request (which waits for it). New test with a stream that never sends volume; it fails on #163.
 * Verified: `python -m pytest -q` 1255 passed. Live check right after the Mac updates. Merged by the agent (rule 6).
+
+## 2026-12-02 22:05 Bangkok (Claude): "not reported" says whether volume or open interest is missing
+
+* While checking #163/#166 live, every main-account rejection read "volume or open interest not reported", which could be IBKR's streamed volume (#163) or Yahoo's prior-session open interest (Yahoo filled 0 of 6 for AVGO, GOOGL and NVDA on some reads). The message could not tell them apart.
+* Change (display only; proposals unchanged, still fail-closed): "volume not reported by IBKR" vs "open interest not found (Yahoo's prior-session figure)". The existing test now asserts each separately.
+* Verified: `python -m pytest -q` passes. Merged by the agent (rule 6).
