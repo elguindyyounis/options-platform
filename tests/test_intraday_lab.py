@@ -257,3 +257,26 @@ def test_reported_p_values_use_the_raised_number_of_runs():
                       setups=[s for s in il.SETUPS if s.name == "orb-30"])
     runs = il.repeats_for(rep["alpha_per_setup"] / 1.0)
     assert rep["random_runs"] >= runs - 1 and all(r["random_holdout"]["repeats"] in (0, rep["random_runs"]) for r in rep["results"])
+
+
+def test_load_bars_reads_the_whole_stored_history_not_only_the_newest_5000_bars():
+    # 80 sessions x 78 bars = 6,240 bars. Before 2026-12-03 the lab read the newest 5,000 (about 64 sessions), so the
+    # stored history could never grow past that.
+    store = Store(":memory:")
+    bars = random_walk_days(80, seed=3)
+    now = bars[-1].ts
+    store.record_intraday_bars("SPY", bars, True, now)
+    got, errors = il.load_bars(store, ["SPY"], True, now=now)
+    assert errors == [] and len(got["SPY"]) == len(bars) == 80 * 78
+    assert got["SPY"][0].ts == bars[0].ts and got["SPY"][-1].ts == bars[-1].ts
+    assert len(il.sessions(got["SPY"])) == 80
+
+
+def test_load_bars_skips_bars_older_than_the_history_window():
+    store = Store(":memory:")
+    old = session_bars(date(2025, 6, 2), [100.0] * 78)
+    new = session_bars(date(2026, 9, 1), [100.0] * 78)
+    now = new[-1].ts
+    store.record_intraday_bars("SPY", old + new, True, now, keep_days=10_000)  # kept by the store, outside the lab window
+    got, _ = il.load_bars(store, ["SPY"], True, now=now)
+    assert [b.ts for b in got["SPY"]] == [b.ts for b in new]

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -761,6 +761,14 @@ class Store:
             rows = self._db.execute("SELECT * FROM intraday_bars WHERE symbol=? AND fictional=? ORDER BY ts DESC LIMIT ?",
                                     (symbol, int(fictional), max(1, min(limit, 5000)))).fetchall()
         return [dict(r) for r in reversed(rows)]
+
+    def intraday_history_since(self, symbol: str, fictional: bool, since: datetime) -> list[dict[str, Any]]:
+        """Every stored bar for a symbol from ``since`` on, oldest first (no row cap: the intraday lab reads its whole
+        history; storage itself keeps ``record_intraday_bars``' ``keep_days``)."""
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM intraday_bars WHERE symbol=? AND fictional=? AND ts >= ? ORDER BY ts",
+                                    (symbol, int(fictional), since.astimezone(timezone.utc).isoformat())).fetchall()
+        return [dict(r) for r in rows]
 
     def intraday_bar_at(self, symbol: str, ts: datetime, fictional: bool) -> Optional[dict[str, Any]]:
         with self._lock:
