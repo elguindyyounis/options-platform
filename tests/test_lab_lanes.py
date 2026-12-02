@@ -98,3 +98,30 @@ def test_the_lab_run_promotes_lanes_by_itself():
     store = Store(":memory:")
     rep = il.run_and_store(store, ["SPY"], True, downloader=lambda s: [])
     assert "lab_lanes" in rep and ll.registry(store) == rep["lab_lanes"]
+
+
+def test_a_signal_on_an_older_bar_than_the_newest_is_still_taken():
+    """Regression 2026-12-02: the lanes looked only at the newest bar. ORB-30 short fires once, on the FIRST close below
+    the 09:30-10:00 low; when that bar and the next arrived together, the signal was skipped and nothing traded."""
+    store = Store(":memory:")
+    run(store, result(setup="orb-30", direction="short (puts)"))
+    rng = [IntradayBar(T0 + timedelta(minutes=5 * k), 100.0, 100.2, 99.9, 100.0 + (0.05 if k % 2 else -0.05), 1000.0)
+           for k in range(6)]                                   # 09:30-10:00 range, low 99.9
+    brk = IntradayBar(T0 + timedelta(minutes=30), 99.95, 99.96, 99.4, 99.5, 1000.0)   # 10:00 bar closes below: signal
+    nxt = IntradayBar(T0 + timedelta(minutes=35), 99.5, 99.6, 99.3, 99.4, 1000.0)     # 10:05 bar: already below, no signal
+    box = [T0 + timedelta(minutes=40, seconds=30)]              # both completed before this lane's check
+    prov = OptFeed(lambda: box[0], rng + [brk, nxt])
+    lanes = ll.LabLanes(prov, store, ol.Feed(prov, lambda: box[0]), clock=lambda: box[0])
+    out = lanes.step()
+    trades = store.lane_trades("lab-orb-30-short", True, 10)
+    assert len(trades) == 1 and trades[0]["open_payload"]["right"] == "P", out
+    assert trades[0]["open_payload"]["signal"]["bar"] == brk.ts.isoformat()
+    assert lanes.step()[0]["opened"] == []                      # never twice for the same signal
+
+
+def test_the_report_shows_each_lab_lanes_last_check():
+    box = [T0 + timedelta(minutes=5, seconds=30)]
+    lanes, prov, store = lane_and_feed(bars_for([]), box)
+    lanes.step()
+    row = lanes.report(box[0])["lanes"][0]
+    assert row["last_check"] is not None and row["last_check"]["opened"] == 1 and row["last_tried"] is not None
