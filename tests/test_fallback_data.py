@@ -350,3 +350,40 @@ def test_yahoo_open_interest_reads_only_the_listed_expiries_asked_for(monkeypatc
     got = YahooDataProvider().open_interest("AAA", [date(2026, 12, 18), date(2026, 12, 24)])
     assert asked == ["2026-12-18"]
     assert got == {(date(2026, 12, 18), "C", 100.0): 900, (date(2026, 12, 18), "P", 100.0): 40}
+
+
+def test_an_empty_yahoo_open_interest_answer_is_asked_again_after_15_minutes_not_kept_all_day():
+    """Live 2026-12-02: AVGO, GOOGL and NVDA got 0 of 6 rows filled and stayed 'not reported' for the day."""
+    from datetime import timedelta
+    from optplat import fallback_data
+    exp = _row().contract.expiry
+    y = OIYahoo({})
+    now = [NOW]
+    p = fallback_data.IBKRWithYahooFallback(FakeIBKR(_ibkr_rows_without_oi(102.0)), lambda: y, clock=lambda: now[0])
+    p.snapshot("AAA")
+    p.snapshot("AAA")
+    assert len([c for c in y.calls if c[0] == "open_interest"]) == 1          # not hammered
+    y.oi = {(exp, "C", 102.0): 750}
+    now[0] = NOW + timedelta(seconds=fallback_data.OI_EMPTY_RETRY_S + 1)
+    assert [r.open_interest for r in p.snapshot("AAA").rows] == [750]
+
+
+def test_open_interest_survives_a_restart_the_same_day_but_not_the_next(tmp_path):
+    from datetime import timedelta
+    from optplat import fallback_data
+    exp = _row().contract.expiry
+    path = str(tmp_path / "oi.json")
+    y = OIYahoo({(exp, "C", 102.0): 750})
+    fallback_data.IBKRWithYahooFallback(FakeIBKR(_ibkr_rows_without_oi(102.0)), lambda: y, clock=lambda: NOW,
+                                        oi_cache_path=path).snapshot("AAA")
+    y2 = OIYahoo({})
+    again = fallback_data.IBKRWithYahooFallback(FakeIBKR(_ibkr_rows_without_oi(102.0)), lambda: y2, clock=lambda: NOW,
+                                                oi_cache_path=path)
+    assert [r.open_interest for r in again.snapshot("AAA").rows] == [750] and y2.calls == []
+    tomorrow = fallback_data.IBKRWithYahooFallback(FakeIBKR(_ibkr_rows_without_oi(102.0)), lambda: y2,
+                                                   clock=lambda: NOW + timedelta(days=1), oi_cache_path=path)
+    tomorrow.snapshot("AAA")
+    assert any(c[0] == "open_interest" for c in y2.calls)
+    (tmp_path / "oi.json").write_text("{broken")
+    fallback_data.IBKRWithYahooFallback(FakeIBKR(_ibkr_rows_without_oi(102.0)), lambda: y, clock=lambda: NOW,
+                                        oi_cache_path=path)                    # a broken file never raises
