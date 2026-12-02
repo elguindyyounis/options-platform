@@ -1749,3 +1749,9 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   destination are refused. Silent on success; a failure is one line in watchdog.log and never stops the watchdog checks.
 * Verified: `python -m pytest -q` 1252 passed (6 new; the watchdog test fails on the old script). Not verified on macOS:
   that the folder appears and a Cowork session can read it; IBC's log format was not seen, so redaction there is by pattern.
+
+## 2026-12-02 21:55 Bangkok (Claude, scheduled open check): #163 blocked main-account entries; streamed quotes now wait for volume
+
+* Open check of #163: cycle 21 s (was 5-11 min), TLT priced, stale snapshots 0, empty chains 1 (was 5). But every main-account contract failed "volume or open interest not reported" (9 of 9 per name; before #163 mostly "too low"): the stream stopped once bid/ask arrived, before IBKR's volume tick, and a missing volume fails closed. My miss: #163's test fakes sent volume with the quote.
+* Fix: an option counts as quoted only with a bid, an ask and a volume; without volume after 3 s it falls back to the snapshot request (which waits for it). New test with a stream that never sends volume; it fails on #163.
+* Verified: `python -m pytest -q` 1255 passed. Live check right after the Mac updates. Merged by the agent (rule 6).

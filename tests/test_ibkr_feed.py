@@ -538,3 +538,24 @@ def test_a_contract_that_does_not_quote_in_time_falls_back_to_the_snapshot_reque
     assert ib.snapshot_calls == 1                                 # only the silent ones were asked again
     assert all(r["bid"] == ib.bid for r in snap["rows"])          # the fallback filled them
     assert len(ib.cancelled) == len(ib.subs)
+
+
+def test_an_option_without_its_volume_yet_falls_back_to_the_snapshot_so_the_volume_filter_sees_it():
+    """Live 2026-12-02 21:49 Bangkok: streamed rows had bid/ask but no volume, so every contract failed as 'volume not
+    reported' and the main account could enter nothing."""
+    from optplat import ibkr_feed
+
+    class NoVolume(Streaming):
+        def reqMktData(self, c, *a):
+            t = super().reqMktData(c, *a)
+            if c.secType == "OPT":
+                t.volume = float("nan")
+            return t
+    ib = NoVolume()
+    old = ibkr_feed.STREAM_WAIT_S
+    ibkr_feed.STREAM_WAIT_S = 0.3
+    try:
+        snap = make(ib).snapshot("SPY", 7, 730, 4)
+    finally:
+        ibkr_feed.STREAM_WAIT_S = old
+    assert ib.snapshot_calls == 1 and all(r["volume"] == 50 for r in snap["rows"])

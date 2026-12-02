@@ -59,8 +59,12 @@ def _finite(v: Any) -> bool:
         return False
 
 
-def _has_quote(t: Any) -> bool:
-    return t is not None and _finite(getattr(t, "bid", None)) and _finite(getattr(t, "ask", None))
+def _has_quote(t: Any, contract: Any = None) -> bool:
+    """A bid and an ask, and for an option also IBKR's day volume (2026-12-02: a stream cut before the volume tick
+    made every contract fail the volume filter as "not reported", which blocked all main-account entries)."""
+    if t is None or not (_finite(getattr(t, "bid", None)) and _finite(getattr(t, "ask", None))):
+        return False
+    return getattr(contract, "secType", "") != "OPT" or _finite(getattr(t, "volume", None))
 
 
 async def _stream_quotes(ib: Any, contracts: list, wait_s: float) -> list:
@@ -71,7 +75,7 @@ async def _stream_quotes(ib: Any, contracts: list, wait_s: float) -> list:
     start = loop.time()
     try:
         while loop.time() - start < wait_s:
-            quoted = all(_has_quote(t) for t in tickers)
+            quoted = all(_has_quote(t, c) for c, t in zip(contracts, tickers))
             greeks = all(getattr(c, "secType", "") != "OPT" or getattr(t, "modelGreeks", None) is not None
                          for c, t in zip(contracts, tickers))
             if quoted and (greeks or loop.time() - start >= STREAM_GREEKS_S):
@@ -401,8 +405,8 @@ class OwnIBKRFeed:
     def _tickers(self, contracts: list) -> list:
         """Quotes for these contracts, in order. Streams them briefly (2026-12-02): IBKR closes a snapshot request only
         after ~11 s even when bid and ask arrived at once, so a chain took two of those (spot, then options) and a
-        20-name cycle 5-11 minutes. Anything still without a bid and ask after STREAM_WAIT_S falls back to the old
-        snapshot request, so a quote is never worse than before."""
+        20-name cycle 5-11 minutes. Anything still without a bid and ask (options: and volume) after STREAM_WAIT_S falls
+        back to the old snapshot request, so a quote is never worse than before."""
         ib = self._session()
         out: list = []
         for i in range(0, len(contracts), STREAM_BATCH):
@@ -418,7 +422,7 @@ class OwnIBKRFeed:
             if got is None or len(got) != len(batch):
                 got = list(self._run(ib.reqTickersAsync, *batch, _timeout=FEED_CALL_TIMEOUT_S) or [])
             else:
-                missing = [j for j, t in enumerate(got) if not _has_quote(t)]
+                missing = [j for j, t in enumerate(got) if not _has_quote(t, batch[j])]
                 if missing:
                     again = list(self._run(ib.reqTickersAsync, *[batch[j] for j in missing], _timeout=FEED_CALL_TIMEOUT_S) or [])
                     for j, t in zip(missing, again):
