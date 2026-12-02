@@ -9,7 +9,7 @@ Fixed before any result (2026-12-02):
 
 * **Data.** Regular-session 5-minute bars (09:30-16:00 New York). Stored bars (``intraday_bars``) plus a download of the
   last 60 days (``yfinance``, research history only: orders and lane fills still use IBKR quotes). Downloaded bars are
-  stored, so the history grows every run.
+  stored, so the history grows every run (the lab reads up to ``HISTORY_DAYS`` of it).
 * **Setups.** ``SETUPS`` below, each long (calls) and short (puts), entry at the signal bar's close plus slippage, exits
   checked on later bars' high and low (stop before target, the pessimistic order), everything flat at 15:50. One open
   trade per symbol per setup. Stops and targets are in units of the 14-bar average true range (ATR) at entry.
@@ -59,6 +59,9 @@ ALPHA = 0.05
 OPTION_BARS = {"0-2 DTE": (0.03, 0.08), "7-14 DTE": (0.05, 0.012)}
 OPTION_FIXED_PCT, OPTION_PER_HOUR_PCT = OPTION_BARS["0-2 DTE"]
 DOWNLOAD_DAYS = 60
+# How far back the lab reads stored bars: as long as the store keeps them (``Store.record_intraday_bars`` keep_days).
+# Until 2026-12-03 it read the newest 5,000 bars only (about 64 sessions), so the history never grew past that.
+HISTORY_DAYS = 400
 
 
 @dataclass
@@ -558,7 +561,7 @@ def load_bars(store: Any, symbols: Sequence[str], fictional: bool, downloader: C
                 store.record_intraday_bars(s, downloader(s), False, now)
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"{s}: {type(exc).__name__}: {str(exc)[:80]}")
-        rows = store.intraday_history(s, fictional, limit=5000)
+        rows = store.intraday_history_since(s, fictional, (now or utcnow()) - timedelta(days=HISTORY_DAYS))
         bars[s] = [IntradayBar(datetime.fromisoformat(r["ts"]), r["open"], r["high"], r["low"], r["close"], r["volume"]) for r in rows]
     return bars, errors
 

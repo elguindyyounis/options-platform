@@ -50,7 +50,7 @@ Own data the owner provides stays out of commits and logs, and results are label
 
 * **Strategy selection, owner 2026-12-02 (critical path, replaces 'pick one signal and wait').** In order:
   (1) run the intraday lab nightly after the close and show it on the Lab page;
-  (2) IBKR 5-minute backfill to 6+ months (1-week requests, after hours, inside the feed's budget) so the lab is not limited to 60 days;
+  (2) IBKR 5-minute backfill to 6+ months (1-week requests, after hours, inside the feed's budget) so the lab is not limited to 60 days (prerequisite DONE 2026-12-03, B-20261203-1: the lab now reads every stored bar up to 400 days, not the newest 5,000);
   (3) price candidates as options from the platform's recorded quotes (real spreads, delta, decay) instead of the declared rough bar;
   (4) a CANDIDATE becomes a new pre-registered paper lane (owner decides); setups that fail stay out of paper trading.
   Finding 2026-12-02: the daily lab (`lab.py`, first run ever) rejected all 4 daily long setups on 12 names over 1 year;
@@ -178,6 +178,8 @@ Existing items, in order:
 * Multi-leg support is deliberately out of scope until single-leg paper results are understood.
 
 ## Done
+
+* **Intraday lab reads its whole stored history** (board B-20261203-1, Builder 2026-12-03): `load_bars` read only the newest 5,000 stored 5-minute bars (about 64 sessions), so the lab's history could never grow past ~64 days although the store keeps 400 days and the lab says the history grows every run; a 6-month backfill would also have been ignored. It now reads every stored bar from the last 400 days (`intraday_lab.HISTORY_DAYS`, `Store.intraday_history_since`). Runtime is linear in sessions (synthetic: 4 names, 60 sessions 4 s, 120 sessions 8.5 s). Lab rules and pass bar unchanged.
 
 * **Logs readable by Cowork agents** (board R-20261201-1, Builder 2026-12-02): the watchdog (every 5 minutes) runs `python -m optplat.logmirror`, which copies only the allowlisted logs (server, ibgateway, feedalarm, watchdog, autoupdate, update) to `~/Applications/OptionsPlatform/logs-mirror/`: newest 2,000 lines, token / ntfy topic / account ids and any secret-looking config.env value blanked, folder 700 and files 600, gitignored. Never config.env, the database or backups; symlinks are skipped. Needs no reinstall: the watchdog script updates with `stable`.
 

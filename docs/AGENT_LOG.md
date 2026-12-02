@@ -1792,3 +1792,18 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Live 2026-12-02: Yahoo's prior-session open interest filled 0 of 6 rows for AVGO, GOOGL and NVDA on some reads, and an empty answer was cached for the whole New York day, so those contracts failed "not reported" all day. The first cycle after each restart also took 8-11 minutes because every name asked Yahoo again (~35 s each).
 * Change (`fallback_data`): an empty answer for an expiry is asked again after 15 minutes; non-empty answers are written to `ibkr_cache/yahoo_open_interest.json` and reloaded the same New York day (prior-session open interest does not change during the day). A missing or broken file is no cache.
 * Verified: `python -m pytest -q` 1257 passed (2 new; they fail on the old code). Not verified live yet. Merged by the agent (rule 6).
+
+## 2026-12-03 (Builder, scheduled): the intraday lab reads its whole stored history (board B-20261203-1)
+
+* Dashboard not reachable from this cloud run (no link to the Mac), so /api/errors was not read; picked from the board and the
+  plan. No open Builder P1/P2 that is not on hold for the owner (T-20261130-1/2 wait on B-20261130-3; B-20261202-5/6 are the
+  owner's) or covered by an open PR (#155). Took the owner's critical path (backlog "Strategy selection", step 2).
+* Found: `intraday_lab.load_bars` read `store.intraday_history(limit=5000)`, the newest 5,000 bars (~64 regular sessions),
+  while the store keeps 400 days and the lab's docstring says the history grows every run. From about day 64 the lab would
+  quietly roll its window instead of growing, and the planned 6-month IBKR backfill would have been ignored.
+* Change: `Store.intraday_history_since` (no row cap) and `load_bars` reads every stored bar from the last 400 days
+  (`HISTORY_DAYS`, same as the store's keep_days). Lab setups, split, costs and the pass bar are unchanged. Lab lanes still
+  read the newest 5,000 bars (they only need recent sessions).
+* Verified: `python -m pytest -q` 1262 passed; both new tests fail on the old code. Synthetic timing: evaluate is linear in
+  sessions (4 names: 60 sessions 4.0 s, 120 sessions 8.5 s), so 20 names x 400 days is roughly minutes, not hours.
+  Not verified on the Mac: the nightly run's real duration once history passes 64 sessions.
