@@ -55,13 +55,15 @@ until phase 2a replaces them.
   their routes; the Market and Research pages tolerate the missing routes. `export` stays for now: the Mac's launchd
   job (`deploy/export_push.sh`, `install_mac.sh`, `setup_export.sh`) runs it, so it is reshaped with deploy in phase 5
   (v2 data lives in the phase 2a Parquet store).
-- [ ] **Slice 3, the committee:** `committee`, `debate`, `decider`, `agents`, `exit_agent`, `journal`, `signals`.
-  `engine.py` and `api.py` call them: entries go straight from strategy to risk with the committee removed;
-  `regime.py` stops importing `agents`.
+- [x] **Slice 3, the committee** (2026-12-05, Nightly): `committee`, `debate`, `decider`, `journal` (outcome scoring)
+  and their routes. Entries go strategy -> size cap -> risk; `committee_mode` defaults to `off` and refuses `active`
+  (fail closed). Dependencies found on the way: `signals` is imported by `context` and `scanner`, so it moves with
+  slice 4; `agents` (rsi/sma used by `regime` and `swing`) and `exit_agent` (an exit option, off by default; removing
+  it is an exit change) move with slice 5.
 - [ ] **Slice 4, scanner and flow:** `scanner`, `tracker`, `callouts`, `shadow`, `universe`, `context`, `flow`, `gex`,
-  `nextsession`. Engine scan, flow and next-session hooks go with them; `strategy.py` stops importing `flow`.
+  `nextsession`, `signals`. Engine scan, flow and next-session hooks go with them; `strategy.py` stops importing `flow`.
 - [ ] **Slice 5, v1 lanes:** `optionlanes`, `shortterm`, `swing`, `challenge`, `small_account`, `lane_hypotheses`,
-  `account`, `postmortem`, `broker/mirror`. Then `alltrades`, `quietday`, `flatcheck` and `lab_lanes` are reshaped
+  `account`, `postmortem`, `broker/mirror`, `agents` (its rsi/sma move to a kept module for `regime`), `exit_agent`. Then `alltrades`, `quietday`, `flatcheck` and `lab_lanes` are reshaped
   for the v2 ladder (phase 3). Phase 2b, the server and live are owner decisions.
 
 ## Owner decisions (2026-12-04)

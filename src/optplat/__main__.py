@@ -242,8 +242,8 @@ def main() -> None:
         engine.set_config({"option_lanes_enabled": True})  # research lanes only: simulated long calls and puts, no orders
     mode = os.environ.get("OPTPLAT_COMMITTEE", "")
     if mode:
-        if mode not in ("off", "shadow", "active"):
-            sys.exit("OPTPLAT_COMMITTEE must be off, shadow or active")
+        if mode not in ("off", "shadow"):  # the committee was archived in v2; never start as if its veto still applied
+            sys.exit("OPTPLAT_COMMITTEE must be off: the committee was archived in v2 (docs/V2_PLAN.md, phase 1)")
         engine.set_config({"committee_mode": mode})  # saved with the other settings; the dashboard can change it later
     runner = Runner(engine)
     if sys.platform == "darwin" and os.environ.get("OPTPLAT_MANAGED") == "1" \

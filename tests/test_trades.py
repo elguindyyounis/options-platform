@@ -6,12 +6,10 @@ from fastapi.testclient import TestClient
 from optplat.api import create_app
 from optplat.broker import SimBroker
 from optplat.engine import EngineConfig, TradingEngine
-from optplat.events import EventCalendar
 from optplat.marketdata import DemoDataProvider
 from optplat.orders import OrderManager
 from optplat.store import Store
 from optplat.strategy import LiquidTrendStrategy
-from test_committee import calm
 from test_engine import build
 
 TOKEN = "t" * 24
@@ -106,21 +104,6 @@ def test_trade_detail_has_the_audit_trail_and_unknown_ids_404(client):
     d = client.get(f"/api/trades/{buy['id']}", headers=H).json()
     assert d["id"] == buy["id"] and d["audit"] and all("ts" in e for e in d["audit"])
     assert client.get("/api/trades/nope", headers=H).status_code == 404
-
-
-def test_a_committee_entry_carries_its_reasoning_and_every_agents_vote():
-    engine, manager, _, provider, _ = build(auto_entries=True, committee_mode="active")
-    provider.set_snapshot(calm())
-    engine.calendar = EventCalendar(earnings_source=lambda s: [])
-    engine.run_cycle()
-    from optplat.trades import build_trades
-
-    out = build_trades(manager)
-    assert len(out["trades"]) == 1
-    t = out["trades"][0]
-    assert t["entry_reason"] and t["entry_reason"]["strategy"].startswith("liquid-trend")
-    assert t["committee"] and {v["agent"] for v in t["committee"]["verdicts"]} >= {"technical", "skeptic", "events", "execution"}
-    assert 1 <= t["committee"]["quantity"] <= 10 and t["committee"]["reasons"]
 
 
 def test_an_exit_trade_names_its_trigger():

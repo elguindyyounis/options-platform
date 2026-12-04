@@ -11,6 +11,9 @@ dependencies = [
     "fastapi>=0.110",
     "uvicorn>=0.27",
     "tzdata",
+    # fastapi 0.165.1 calls opentelemetry's get_logger with arguments 1.46.0 no longer takes: every request
+    # raised TypeError (CI, 2026-12-05). Already a fastapi dependency; this only caps its version. Same cap as main.
+    "opentelemetry-api<1.46",
 ]
 
 [project.optional-dependencies]

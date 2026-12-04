@@ -2200,7 +2200,8 @@
   window.optplatDebateStatus = debateStatus;
   function renderDebateStatus(r) { $("committee-debate").textContent = debateStatus(r); }
   async function loadAgents() {
-    const [c, votes] = await Promise.all([api("/api/committee"), api("/api/journal?kind=COMMITTEE&limit=200")]);
+    const [c, votes] = await Promise.all([api("/api/committee").catch(() => null), api("/api/journal?kind=COMMITTEE&limit=200")]);
+    if (!c) { $("committee-summary").textContent = "The v1 committee was archived (docs/V2_PLAN.md, phase 1). Its past votes stay in the journal."; return; }
     renderCommittee(c, votes);
     renderRoom(votes, c.mode);
     renderDebateStatus(c.debate);

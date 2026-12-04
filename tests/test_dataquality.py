@@ -5,7 +5,8 @@ from datetime import timedelta
 import pytest
 
 from helpers import NOW
-from optplat.dataquality import (MAX_FUTURE_SKEW_S, MAX_SNAPSHOT_AGE_S, check_snapshot, frozen_issue, quote_fingerprint)
+from optplat.dataquality import (MAX_FUTURE_SKEW_S, MAX_SNAPSHOT_AGE_S, READ_ALLOWANCE_S, check_snapshot, frozen_issue,
+                                 quote_fingerprint, read_moment)
 from optplat.marketdata import ChainRow
 from optplat.models import OptionContract, Right
 from test_engine import EXPIRY, UP, build, snapshot
@@ -192,3 +193,9 @@ def test_a_slow_fetch_is_not_mistaken_for_a_clock_problem_but_a_future_snapshot_
     report = {"errors": [], "data_quality": []}
     assert engine._vet(future, report) is None
     assert report["clock_ahead_s"] > MAX_FUTURE_SKEW_S
+
+
+def test_read_moment_only_moves_forward_within_one_cycle():  # moved from tests/test_journal.py (v2 phase 1, slice 3)
+    assert read_moment(NOW, NOW + timedelta(seconds=30)) == NOW + timedelta(seconds=30)
+    assert read_moment(NOW, NOW - timedelta(seconds=30)) == NOW
+    assert read_moment(NOW, NOW + timedelta(seconds=READ_ALLOWANCE_S + 1)) == NOW

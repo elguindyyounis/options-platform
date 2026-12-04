@@ -16,12 +16,10 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
-from . import committee as cmt
-from .agents import Context
 from .broker.sim import SimBroker
-from . import decider, exit_agent
+from . import exit_agent
 from .exits import EXIT, TRIM, UNOBSERVABLE, ExitPolicy, evaluate_exit, exit_plan
-from .market_clock import NY, session_status, upcoming_closures
+from .market_clock import session_status, upcoming_closures
 from .events import EventCalendar
 from .regime import spy_source
 from .dataquality import MAX_FUTURE_SKEW_S, check_snapshot, frozen_issue, quote_fingerprint
@@ -78,7 +76,9 @@ class EngineConfig:
     record_snapshots: bool = True  # keep every observed snapshot: the raw material for honest replay
     snapshot_retention_days: int = 30
     scan_interval_s: int = 0  # 0 = off; otherwise the most-active and unusual-activity scan runs this often
-    committee_mode: str = "shadow"  # off | shadow (records its votes only) | active (its vote and size apply)
+    # The v1 committee was archived on the v2 branch (phase 1, slice 3). "shadow" is still read from saved settings and
+    # means "off". "active" is refused: settings that relied on its veto fall back to the safe defaults (entries off).
+    committee_mode: str = "off"
     shortterm_enabled: bool = False  # research lane: simulated intraday share trades on the underlying, no orders
     swing_enabled: bool = False  # research lane: simulated multi-day share trades on daily bars, no orders
     option_lanes_enabled: bool = False  # research lanes: simulated long calls and puts from real chain quotes, no orders
@@ -129,7 +129,7 @@ class EngineConfig:
             (0 <= self.reentry_cooldown_s <= 2_592_000, "reentry_cooldown_s must be 0-2592000"),
             (1 <= self.snapshot_retention_days <= 3650, "snapshot_retention_days must be 1-3650"),
             (self.scan_interval_s == 0 or 600 <= self.scan_interval_s <= 86400, "scan_interval_s must be 0 or 600-86400"),
-            (self.committee_mode in ("off", "shadow", "active"), "committee_mode must be off, shadow or active"),
+            (self.committee_mode in ("off", "shadow"), "committee_mode must be off (the committee was archived in v2)"),
             (0 <= self.record_retention_days <= 3650, "record_retention_days must be 0-3650"),
         ]
         for ok, message in checks:
@@ -325,7 +325,6 @@ class TradingEngine:
                 "quote_verifications": self._verification_log,
             }
             self._guard(report, "snapshot prune", lambda: self._maybe_prune_snapshots(cfg, now))
-            self._maybe_learn(cfg, now)
             snapshots: dict[str, Optional[MarketSnapshot]] = {}
             self._record_market = cfg.record_market_data
 
@@ -510,50 +509,6 @@ class TradingEngine:
         except Exception as exc:  # noqa: BLE001
             report["errors"].append(f"record {snap.symbol}: {type(exc).__name__}: {str(exc)[:100]}")
 
-    def _flow_view(self, symbol: str, now: datetime) -> Optional[dict[str, Any]]:
-        """The scanner's unusual contracts on one name, from the newest stored scan. None when there is no scan."""
-        try:
-            scan = self.store.latest_scan(self.provider.fictional)
-            if not scan:
-                return None
-            age_h = (now - datetime.fromisoformat(scan["as_of"])).total_seconds() / 3600
-            rows = [{k: u.get(k) for k in ("contract", "right", "likely_side", "quoted_turnover_usd", "volume_oi_ratio")}
-                    for u in scan.get("unusual", []) if u.get("symbol") == symbol]
-            return {"as_of": scan["as_of"], "age_h": round(age_h, 1), "rows": rows}
-        except Exception:  # noqa: BLE001 - flow is advisory; no view means the agent abstains
-            return None
-
-    def _committee_votes(self, cfg: EngineConfig, symbol: str, snap: MarketSnapshot, proposals: list[Any],
-                         positions: list[Position], account: Account, now: datetime) -> dict[Any, cmt.CommitteeDecision]:
-        """Ask the committee about the top candidates and journal every verdict. In shadow mode that is all it does."""
-        if cfg.committee_mode == "off":
-            return {}
-        votes: dict[Any, cmt.CommitteeDecision] = {}
-        try:
-            weights, trust = cmt.current(self.store, self.provider.fictional)
-            dbt_mode = cmt.dbt.mode_of(self.store, self.provider.fictional)
-        except Exception:  # noqa: BLE001
-            return {}
-        for p in proposals[: self.JOURNAL_MAX_CANDIDATES]:
-            cap = size_quantity(account, self.manager.policy, p.limit_price)
-            if cap < 1:
-                continue
-            try:
-                view = self.calendar.view(symbol, now.astimezone(NY).date(), p.contract.expiry)
-                ctx = Context(snap, p, now, account, self.manager.policy, tuple(positions), cap,
-                              cfg.min_dte_to_hold, cfg.stop_loss_pct, view, self._flow_view(symbol, now))
-                d = cmt.decide(ctx, weights, trust, dbt_mode)
-            except Exception:  # noqa: BLE001 - no decision: shadow ignores it, active mode refuses the candidate
-                continue
-            votes[p.contract] = d
-            self._journal(cmt.KIND, symbol, d.disposition, p.contract, p.limit_price, d.to_payload(weights, trust), snap)
-            try:  # D1 in shadow: the single decider answers the same question; it never changes an order or a size
-                d1 = decider.decide(ctx, d)
-                self._journal(decider.KIND, symbol, d1.disposition, p.contract, p.limit_price, d1.to_payload(d), snap)
-            except Exception:  # noqa: BLE001 - research only
-                pass
-        return votes
-
     def maybe_shortterm(self) -> Optional[dict[str, Any]]:
         """One pass of the short-term research lane when it is switched on and the market is open (or the data is
         fictional with hours not enforced). It never places an order and never raises into the trading loop."""
@@ -661,19 +616,6 @@ class TradingEngine:
             if self.scanner.start():
                 self.store.set_state("scan_last_started", now.isoformat())
         except Exception:  # noqa: BLE001
-            pass
-
-    def _maybe_learn(self, cfg: EngineConfig, now: datetime) -> None:
-        """Refit agent weights and committee trust from matured outcomes, at most every 30 minutes."""
-        if cfg.committee_mode == "off":
-            return
-        try:
-            last = self.store.get_state("committee_last_learn", "")
-            if last and now - datetime.fromisoformat(last) < timedelta(minutes=30):
-                return
-            cmt.learn(self.store, now, self.provider.fictional)
-            self.store.set_state("committee_last_learn", now.isoformat())
-        except Exception:  # noqa: BLE001 - learning must never stop a cycle
             pass
 
     def _maybe_prune_snapshots(self, cfg: EngineConfig, now: datetime) -> None:
@@ -1035,9 +977,7 @@ class TradingEngine:
             account = self.manager.broker.get_account()
             if reserve:
                 account = replace(account, equity=round(account.equity - reserve, 2))
-            votes = self._committee_votes(cfg, symbol, snap, proposals, positions, account, now)
             chosen = None
-            declined = False
             for proposal in proposals:  # best first; take the first one that fits the size cap
                 quantity = size_quantity(account, self.manager.policy, proposal.limit_price)
                 if reserve:  # the risk check sees the simulator's equity; keep the open-premium cap on the $0 view too
@@ -1045,21 +985,8 @@ class TradingEngine:
                     quantity = min(quantity, max(0, math.floor(room / (proposal.limit_price * 100) + 1e-9)))
                 if quantity < 1:
                     continue
-                if cfg.committee_mode == "active":  # the committee may refuse, or take less. Never more than the cap
-                    d = votes.get(proposal.contract)
-                    if d is None or d.disposition != cmt.ENTER:
-                        declined = True
-                        continue
-                    quantity = min(quantity, d.quantity)
                 chosen = (proposal, quantity)
                 break
-            if chosen is None and declined:
-                report["entries"].append({"symbol": symbol, "result": "COMMITTEE_DECLINED"})
-                for p in proposals[: self.JOURNAL_MAX_CANDIDATES]:
-                    self._journal("ENTRY", symbol, "NOT_CHOSEN_COMMITTEE", p.contract, p.limit_price,
-                                  {"rationale": p.rationale, "score": p.score,
-                                   "why": "; ".join(votes[p.contract].reasons) if p.contract in votes else "not put to the committee: does not fit the size cap"}, snap)
-                continue
             if chosen is None:
                 for p in proposals[: self.JOURNAL_MAX_CANDIDATES]:
                     self._journal("ENTRY", symbol, "NOT_CHOSEN_SIZE_CAP", p.contract, p.limit_price,
@@ -1088,9 +1015,6 @@ class TradingEngine:
                 "limit_price": proposal.limit_price,
                 "rationale": proposal.rationale,
             }
-            if proposal.contract in votes:
-                item["committee"] = {"decision": votes[proposal.contract].disposition, "mode": cfg.committee_mode,
-                                     "reasons": list(votes[proposal.contract].reasons)}
             try:  # display only: never let it affect trading
                 item["size_vs_liquidity"] = size_vs_liquidity(
                     quantity, proposal.rationale.get("volume"), proposal.rationale.get("open_interest")
@@ -1114,8 +1038,6 @@ class TradingEngine:
                                              "risk_failures": order.risk_failures,
                                              # display only: where it ranked among this cycle's eligible candidates
                                              "rank": proposals.index(proposal) + 1, "of": len(proposals)}
-            if "committee" in item:  # display only: lets the Desk flag a trade the committee would have refused
-                entry_payload["committee"] = item["committee"]
             self._journal("ENTRY", symbol, order.state.value, proposal.contract, proposal.limit_price,
                           entry_payload, snap, order.id)
             if order.state in (OrderState.SUBMITTED, OrderState.PARTIALLY_FILLED, OrderState.FILLED):

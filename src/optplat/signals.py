@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Optional, Sequence
 
 from .dataquality import check_snapshot
-from .journal import read_moment
+from .dataquality import read_moment
 from .marketdata import MarketSnapshot, snapshot_from_dict
 from .models import Right
 from .store import Store

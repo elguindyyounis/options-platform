@@ -322,18 +322,6 @@ def create_app(
                 raise HTTPException(status_code=422, detail="kind must be upper-case letters and underscores")
             return engine.store.list_decisions(kind=kind, limit=max(1, min(limit, 500)))
 
-        @app.get("/api/journal/summary", dependencies=[Depends(auth)])
-        def journal_report() -> dict[str, Any]:
-            from .journal import journal_summary
-
-            return journal_summary(engine.store, engine.clock())
-
-        @app.get("/api/decider/compare", dependencies=[Depends(auth)])
-        def decider_compare(horizon_h: float = 24.0) -> dict[str, Any]:
-            from .decider import compare
-
-            return compare(engine.store, engine.clock(), engine.provider.fictional, max(1.0, min(horizon_h, 168.0)))
-
         @app.get("/api/equity", dependencies=[Depends(auth)])
         def equity(limit: int = 500) -> dict[str, Any]:
             from .evaluation import equity_summary
@@ -582,14 +570,6 @@ def create_app(
             if found is None:
                 raise HTTPException(status_code=404, detail="Trade not found")
             return found
-
-        @app.get("/api/committee", dependencies=[Depends(auth)])
-        def committee_review() -> dict[str, Any]:
-            from . import committee
-
-            fictional = engine.provider.fictional
-            return {"mode": engine.config().committee_mode, "fictional": fictional,
-                    **committee.scorecard(engine.store, engine.clock(), fictional)}
 
         @app.get("/api/research/hypotheses", dependencies=[Depends(auth)])
         def hypotheses() -> list[dict[str, Any]]:

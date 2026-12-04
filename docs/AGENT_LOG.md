@@ -1859,3 +1859,18 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Verified: `python -m pytest -q` passes (1190; was 1230 before 41 moved, 1 new). New test: archived routes 404, the
   dashboard tolerates them, modules not importable. Not verified: the dashboard in a browser.
 
+## 2026-12-05 (Nightly, cloud, ~00:00 UTC run): v2 phase 1, slice 3 (the committee)
+* No Mac access (no built-in browser in the cloud run): live checks not done; board verify rows unchanged. The 21:18 UTC
+  firing of this task stopped at a usage limit; this is its retry.
+* On `v2`: archived `committee`, `debate`, `decider` and `journal` (outcome scoring/summary) to `archive/v1/` with
+  their tests (moved unchanged; `test_journal` split: the engine-journaling half stays). Removed `/api/committee`,
+  `/api/decider/compare`, `/api/journal/summary`, the engine's committee vote, decider shadow and weight learning.
+  `read_moment` moved to `dataquality` (`signals` needs it). Agents page and settings select tolerate the change.
+* Safety: the only path where the committee could change an order was `committee_mode=active` (refuse or shrink).
+  `active` is now refused: saved settings with it fall back to the safe defaults (entries off) and
+  `OPTPLAT_COMMITTEE=active` stops start-up, so a configured veto never silently disappears. Default `shadow` -> `off`
+  (shadow never changed orders). No risk, size, exit or auth change. Also carried main's `opentelemetry-api<1.46` cap
+  so a fresh CI install on `v2` serves requests.
+* Verified: `python -m pytest -q` passes on `v2` (5 new tests in `test_committee_archived.py`; the read_moment test
+  moved to `test_dataquality.py`). Not verified: the dashboard's Agents page in a browser.
+* Not done: `signals`, `agents`, `exit_agent` (dependencies on slices 4-5; see `docs/V2_PLAN.md`).
