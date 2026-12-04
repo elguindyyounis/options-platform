@@ -18,6 +18,7 @@ from . import optionlanes as ol
 from . import shortterm as st_mod
 from . import swing as sw_mod
 from .dataquality import check_snapshot
+from .lane_control import paused as lane_paused
 from .market_clock import CLOSE, EARLY_CLOSE, EARLY_CLOSES, HOLIDAYS, NY, OPEN, session_status
 from .models import Right
 from .scanner import SECTOR_OF, completed_daily_bars
@@ -247,6 +248,22 @@ def _swing_share_lane(store: Any, provider: Any, calendar: Any, now: datetime, s
     return out
 
 
+def mark_paused(lane: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """A paused lane opens nothing, so its preview must not promise buys. Its signals move to ``blocked`` with the
+    pause reason; its holds and exits stay, because a pause keeps open trades' normal exits."""
+    why = lane_paused(lane.get("lane", ""), now=now)
+    if why is None:
+        return lane
+    lane["paused"] = why
+    waiting = lane.get("buys", []) + lane.get("queued", [])
+    keep = ("symbol", "right", "signal_bar", "close", "rsi", "sma_slow")
+    lane.setdefault("blocked", [])[:0] = [{**{k: x[k] for k in keep if k in x}, "reason": f"lane paused: {why}"} for x in waiting]
+    lane["buys"] = []
+    if "queued" in lane:
+        lane["queued"] = []
+    return lane
+
+
 def build_plan(engine: Any, now: Optional[datetime] = None) -> dict[str, Any]:
     """The whole preview. Reads data; writes nothing except the plan itself (see ``refresh``)."""
     now = now or engine.clock()
@@ -284,6 +301,7 @@ def build_plan(engine: Any, now: Optional[datetime] = None) -> dict[str, Any]:
     if cfg.auto_entries:
         plan["decided_in_session"].append({"lane": "main", "label": "Main options account",
                                            "when": "each engine cycle while the market is open, from live chains"})
+    plan["lanes"] = [mark_paused(l, now) for l in plan["lanes"]]
     plan["status"] = "READY"
     plan["counts"] = {k: sum(len(l.get(k, [])) for l in plan["lanes"]) for k in ("buys", "queued", "sells", "blocked")}
     return plan

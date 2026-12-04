@@ -253,3 +253,41 @@ def test_unverified_ibkr_chains_are_named_as_the_reason():
     prov.snapshot_window = ibkr
     plan = ns._swing_option_lane(lane, now, session)
     assert plan["buys"] == [] and "not verified" in plan["blocked"][0]["reason"]
+
+
+# ------------------------------------------------------------ paused lanes (owner, 2026-12-04: stop the shares lane)
+@pytest.mark.owner_pauses
+def test_a_paused_lane_previews_no_buys_but_keeps_its_exits():
+    now = ny(2026, 12, 3, 8)
+    lane = {"lane": "swing-pullback", "buys": [{"symbol": "XLF", "right": "SHARES", "signal_bar": "2026-12-02", "close": 57.21,
+                                                "quantity": 34, "price": 57.24, "notional_usd": 1946.11}],
+            "sells": [{"symbol": "NEE", "reason": "stop"}], "holds": [{"symbol": "ABBV"}], "blocked": []}
+    out = ns.add_tiers({"lanes": [ns.mark_paused(lane, now)]})["lanes"][0]
+    assert out["buys"] == [] and "paused" in out["paused"]
+    assert out["blocked"][0]["symbol"] == "XLF" and out["blocked"][0]["reason"].startswith("lane paused:")
+    assert out["blocked"][0]["tier"] == "WONT" and "quantity" not in out["blocked"][0]
+    assert [x["symbol"] for x in out["sells"]] == ["NEE"] and [x["symbol"] for x in out["holds"]] == ["ABBV"]
+
+
+def test_an_unpaused_lane_is_left_alone():
+    lane = {"lane": "not-a-paused-lane", "buys": [{"symbol": "A"}], "queued": [{"symbol": "B"}], "blocked": []}
+    out = ns.mark_paused(dict(lane), ny(2026, 12, 3, 8))
+    assert out["buys"] == [{"symbol": "A"}] and out["queued"] == [{"symbol": "B"}] and "paused" not in out
+
+
+@pytest.mark.owner_pauses
+def test_the_built_plan_shows_no_buys_for_the_paused_share_lane(client):
+    c, engine = client
+    engine.set_config({"swing_enabled": True})
+    engine.clock = lambda: ny(2026, 11, 27, 18)
+    plan = ns.build_plan(engine)
+    share = [l for l in plan["lanes"] if l["lane"] == "swing-pullback"]
+    assert share and share[0].get("buys") == [] and share[0]["paused"]
+    assert plan["counts"]["buys"] == sum(len(l.get("buys", [])) for l in plan["lanes"])
+
+
+@pytest.mark.owner_pauses
+def test_the_share_lane_report_says_it_is_paused(client):
+    c, engine = client
+    engine.clock = lambda: ny(2026, 12, 3, 8)
+    assert "paused" in c.get("/api/swing", headers=H).json()["paused"]
