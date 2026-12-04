@@ -1843,3 +1843,9 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   cloud Morning Brief, Builder and Lane Review; creating it needs the owner's approval). Snapshot branch `v1` = d1a4608 (tag pushes are refused by the session proxy); branch `v2`.
 * Merged by the agent in the owner conversation (CLAUDE.md rule 6). Not verified on the Mac: the freeze takes effect
   Saturday; the Nightly run checks it.
+
+## 2026-12-04 — v2 phase 1, slice 1 (owner conversation)
+* On `v2`: archived `kronos_shadow`, `nottaken`, `exposure`, `weekly`, `swing_replay` with their 40 tests to
+  `archive/v1/` (moved unchanged, not weakened), removed `/api/kronos`, `/api/not-taken`, `/api/exposure`,
+  `OPTPLAT_KRONOS` and `Engine.maybe_kronos`. `docs/V2_PLAN.md` now lists slices 2-5 with their dependencies and
+  corrects the keep list (`marketdata` stays). 1230 tests pass. Merged by the agent in the owner conversation.

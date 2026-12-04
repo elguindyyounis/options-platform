@@ -22,7 +22,7 @@ Paper only. Nothing here is evidence of an edge.
 
 | # | Phase | Done when |
 |---|---|---|
-| 1 | Strip `v2` to the keep list (blueprint "Keep or delete"): archived modules and their tests move to `archive/v1/`, out of the package | `python -m pytest -q` green on `v2` with only kept and reshaped modules in `src/optplat/` |
+| 1 | Strip `v2` to the keep list: archived modules and their tests move to `archive/v1/` (unchanged, out of the package), in the slice order below | `python -m pytest -q` green on `v2` with only kept and reshaped modules in `src/optplat/` |
 | 2a | Underlying history from IBKR (free): 3-5 years of SPY/QQQ 1-minute bars into Parquet, `data/<dataset>/<symbol>/<yyyy>/<mm>/<dd>.parquet`, with the quality report | any minute since the start date loads; the gap report is clean |
 | 2b | Option-quote history from a paid vendor | **waits for the owner** ("Later", 2026-12-04); CLAUDE.md "no paid data" stands until then |
 | 3 | One engine: live loop and replay share one code path; tests that a feature cannot see the future | replaying a day twice gives identical decisions |
@@ -31,7 +31,25 @@ Paper only. Nothing here is evidence of an edge.
 | 6 | Paper evidence on the ladder | the paper gate passes or the strategy is demoted |
 | 7 | Live micro, owner's written yes only | 50 live trades with slippage inside the model |
 
-Order of work: 1, 2a, 3, 4 (shares), then 5. Phase 2b, the server and live are owner decisions.
+Order of work: 1, 2a, 3, 4 (shares), then 5.
+
+## Phase 1 slices (one PR into `v2` each; dependencies checked 2026-12-04)
+
+Keep-list correction: `marketdata` (data provider interfaces) is core and stays; `fallback_data` and `liquidity` stay
+until phase 2a replaces them.
+
+- [x] **Slice 1** (2026-12-04): `kronos_shadow`, `nottaken`, `exposure`, `weekly`, `swing_replay` and their routes.
+- [ ] **Slice 2, research leaves:** `rotation`, `learning`, `export`, `entry_replay`, `exit_replay`. Their routes are
+  loaded together with others by the dashboard (`Promise.all` in `static/app.js` `loadMarket` and the Research page):
+  change those calls to tolerate a missing route first, in the same PR.
+- [ ] **Slice 3, the committee:** `committee`, `debate`, `decider`, `agents`, `exit_agent`, `journal`, `signals`.
+  `engine.py` and `api.py` call them: entries go straight from strategy to risk with the committee removed;
+  `regime.py` stops importing `agents`.
+- [ ] **Slice 4, scanner and flow:** `scanner`, `tracker`, `callouts`, `shadow`, `universe`, `context`, `flow`, `gex`,
+  `nextsession`. Engine scan, flow and next-session hooks go with them; `strategy.py` stops importing `flow`.
+- [ ] **Slice 5, v1 lanes:** `optionlanes`, `shortterm`, `swing`, `challenge`, `small_account`, `lane_hypotheses`,
+  `account`, `postmortem`, `broker/mirror`. Then `alltrades`, `quietday`, `flatcheck` and `lab_lanes` are reshaped
+  for the v2 ladder (phase 3). Phase 2b, the server and live are owner decisions.
 
 ## Owner decisions (2026-12-04)
 

@@ -236,10 +236,6 @@ def main() -> None:
             sys.exit("OPTPLAT_SCAN_EVERY_S must be 0 or a number of seconds from 600 to 86400")
     if os.environ.get("OPTPLAT_SHORTTERM", "") == "1":
         engine.set_config({"shortterm_enabled": True})  # research lane only: simulated share trades, no orders
-    if os.environ.get("OPTPLAT_KRONOS", "") == "1":
-        from .kronos_shadow import KronosModel, KronosShadow  # record-only forecasts (K1); torch is loaded lazily
-
-        engine.kronos = KronosShadow(provider, engine.store, KronosModel(), clock=engine.clock)
     if os.environ.get("OPTPLAT_SWING", "") == "1":
         engine.set_config({"swing_enabled": True})  # research lane only: simulated share trades, no orders
     if os.environ.get("OPTPLAT_OPTION_LANES", "") == "1":

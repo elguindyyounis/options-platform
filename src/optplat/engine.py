@@ -183,7 +183,6 @@ class TradingEngine:
         self.regime = spy_source(provider, clock)  # market-regime guard on new entries (owner decision 2026-11-24; tightening only)
         self.scanner = Scanner(provider, self.store, clock=clock, strategies=tuple(followed.values()), calendar=self.calendar, regime=self.regime)
         self.shortterm = ShortTermLane(provider, self.store, clock=clock)
-        self.kronos: Any = None  # kronos_shadow.KronosShadow when OPTPLAT_KRONOS=1: record-only forecasts, never trades
         self.swing = SwingLane(provider, self.store, clock=clock, calendar=self.calendar)
         self.option_lanes = OptionLanes(provider, self.store, clock=clock, calendar=self.calendar)
         self._record_market = True  # per-cycle copy of cfg.record_market_data
@@ -610,17 +609,6 @@ class TradingEngine:
                 self.store.set_state("intraday_lab_error", f"scheduler {type(exc).__name__}: {str(exc)[:160]}")
             except Exception:  # noqa: BLE001
                 pass
-
-    def maybe_kronos(self) -> None:
-        """Kronos shadow forecasts (K1), when switched on and the market is open. Record-only; never raises."""
-        try:
-            if self.kronos is None:
-                return
-            if not session_status(self.clock())[0] and self._hours_enforced(self.config()):
-                return
-            self.kronos.maybe_run()
-        except Exception:  # noqa: BLE001
-            return
 
     def maybe_swing(self, force: bool = False) -> Optional[dict[str, Any]]:
         """One pass of the swing research lane when it is switched on. Throttled inside the lane. It never places an
@@ -1223,7 +1211,6 @@ class Runner:
                 self.last_success_at = self.engine.clock()
                 self.engine.maybe_scan()
                 self.engine.maybe_shortterm()
-                self.engine.maybe_kronos()
                 self.engine.maybe_intraday_lab()
                 self.engine.maybe_swing()
                 self.engine.maybe_next_session_plan()
