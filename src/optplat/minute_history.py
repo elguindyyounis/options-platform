@@ -1,12 +1,12 @@
 """SPY/QQQ 1-minute history from IBKR, stored on disk (v2 phase 2a; owner "yes" to the research-first plan, 2026-12-05).
 
-Gate A (Dec 20) needs 3+ years of SPY/QQQ including 2022 to backtest the opening-range breakout and the noise-area
+Gate A (Dec 20) needs SPY/QQQ from 2016 (DATA-PLAN-2026-12-05, set D) including 2022 to backtest the opening-range breakout and the noise-area
 momentum strategies. Free from IBKR, but IBKR answers one session of 1-minute bars per request and allows about 60
-history requests per 10 minutes, so about 3,500 requests (2 names x 7 years) take a weekend. This job:
+history requests per 10 minutes, so about 5,500 requests (2 names x 11 years) take a few nights. This job:
 
 * runs only while the US market is closed, a few requests per engine loop, through the feed's own pacing and breaker
   (it can never starve live trading of IBKR history requests);
-* works newest day first, so the years Gate A needs most (2022 onward) arrive first;
+* works newest day first, so 2022 onward arrives first, then 2016-2021;
 * resumes where it stopped: a day already on disk, or known to have no session (a holiday), is never asked again;
 * writes one gzip CSV per symbol per day: ``<root>/<SYMBOL>/<yyyy>/<mm>/<dd>.csv.gz`` (ts UTC, open, high, low, close,
   volume). CSV, not Parquet: no new dependency; phase 3 can convert;
@@ -30,7 +30,7 @@ from typing import Any, Callable, Optional, Sequence
 from .market_clock import NY, session_status
 
 SYMBOLS = ("SPY", "QQQ")
-START = date(2019, 1, 2)
+START = date(2016, 1, 4)      # DATA-PLAN-2026-12-05 set D: 2016 onward (first session of 2016)
 REQUESTS_PER_STEP = 25         # per engine loop (~5 min): ~300 an hour, under the feed's own cap of 55 per 10 minutes
 FULL_SESSION = 390             # 09:30-16:00
 SHORT_SESSION = 210            # 09:30-13:00 early close
@@ -38,9 +38,10 @@ OPEN = time(9, 30)
 
 
 def default_root(env: Optional[dict] = None) -> Path:
+    """``~/OptionsData/ibkr/underlying_1min`` (DATA-PLAN-2026-12-05: market data stays on the Mac, outside the repo)."""
     env = os.environ if env is None else env
-    db = Path(env.get("OPTPLAT_DB", "optplat.db")).resolve()
-    return Path(env.get("OPTPLAT_HISTORY_DIR") or db.parent / "history" / "ibkr_1min")
+    home = Path(env.get("HOME") or Path.home())
+    return Path(env.get("OPTPLAT_HISTORY_DIR") or home / "OptionsData" / "ibkr" / "underlying_1min")
 
 
 def day_path(root: Path, symbol: str, day: date) -> Path:

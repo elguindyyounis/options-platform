@@ -1887,3 +1887,7 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   opentelemetry-api's `get_logger` in a way 1.46.0 rejects, so every HTTP request raised TypeError. A fresh install on
   the Mac would have broken the Desk the same way. `pyproject.toml` now caps `opentelemetry-api<1.46` (already a fastapi
   dependency; no new package). Verified in a clean venv: 86 failures before the cap, 1283 passed after.
+* Follow-up (same day): the minute backfill now matches DATA-PLAN-2026-12-05 set D (agreed in another owner chat):
+  it starts at 2016-01-04 instead of 2019, and stores under `~/OptionsData/ibkr/underlying_1min/` (market data stays on
+  the Mac, outside the repo) unless `OPTPLAT_HISTORY_DIR` is set. Nothing had been fetched yet (the market was open
+  since the merge), so nothing moves. 1284 passed.
