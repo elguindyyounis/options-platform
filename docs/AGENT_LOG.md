@@ -1850,6 +1850,7 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   Mac-linked agent was refused by the session's permission check, so the Nightly agent stays in the cloud until the
   owner turns on "Require this computer" for it. `docs/AGENTS.md` roster updated. Merged by the agent in the owner
   conversation (CLAUDE.md rule 6).
+
 ## 2026-12-04: the next-open preview respects lane pauses (owner: "stop with the shares account")
 - The owner asked to stop the shares lane until shares come back as investing strategies. `swing-pullback` was already
   paused in `lane_control.PAUSED_BY_OWNER` (2026-12-02) and has opened nothing since 2026-11-24, but the next-open
