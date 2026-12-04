@@ -258,3 +258,19 @@ def test_the_data_pill_does_not_claim_fills_are_paused_for_the_platforms_own_fee
     block = js[i:i + 900]
     assert '"IBKR " + md.state + (md.connected ? "" : " - no IBKR data")' in block
     assert block.index("fills paused") > block.index(": own ?")      # only on the old service's branch
+
+
+ARCHIVED_V1_ROUTES = ("/api/rotation", "/api/learning", "/api/shadow/exits", "/api/shadow/entries")  # v2 phase 1, slice 2
+
+
+def test_archived_v1_routes_are_gone_and_the_dashboard_still_loads_without_them(client):
+    c, _ = client
+    for path in ARCHIVED_V1_ROUTES:
+        assert c.get(path, headers=H).status_code == 404, path
+    js = c.get("/static/app.js").text
+    # Market and Research load these in a Promise.all next to live routes: a missing one must not blank the page.
+    assert 'api("/api/rotation").catch(() => null)' in js and 'api("/api/learning").catch(() => null)' in js
+    assert "if (!r) {" in js and "if (!l) {" in js
+    for module in ("rotation", "learning", "entry_replay", "exit_replay"):
+        with pytest.raises(ModuleNotFoundError):
+            __import__(f"optplat.{module}")

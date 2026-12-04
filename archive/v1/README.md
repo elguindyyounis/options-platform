@@ -7,3 +7,4 @@ branch `v1` and on `main` until v2 replaces it.
 | Date | Modules | What went with them |
 |---|---|---|
 | 2026-12-04 | `kronos_shadow`, `nottaken`, `exposure`, `weekly`, `swing_replay` | routes `/api/kronos`, `/api/not-taken`, `/api/exposure` (the dashboard already handled them missing); `OPTPLAT_KRONOS` and `Engine.maybe_kronos`. The `kronos_forecasts` table stays in the store so old data is readable. |
+| 2026-12-04 | `rotation`, `learning`, `entry_replay`, `exit_replay` | routes `/api/rotation`, `/api/learning`, `/api/shadow/exits`, `/api/shadow/entries` (the Market and Research pages now show "archived" in their place); the rotation route test from `tests/test_tracker.py` (now `tests/test_rotation_route.py`). Three of these tests call the removed routes and fail if run against v2. |

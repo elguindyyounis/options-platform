@@ -27,11 +27,23 @@ Paper only. Nothing here is evidence of an edge.
 | 2b | Option-quote history from a paid vendor | **waits for the owner** ("Later", 2026-12-04); CLAUDE.md "no paid data" stands until then |
 | 3 | One engine: live loop and replay share one code path; tests that a feature cannot see the future | replaying a day twice gives identical decisions |
 | 4 | Research: specs for opening-range breakout and noise-area momentum; signal tests on shares (phase 2a data); options tests once 2b exists | a pass/fail report per spec |
-| 5 | Server and screens (US server is "Later" too: build for Docker, run on the Mac until the owner decides) | 10 clean sessions, restore test passes |
+| 5 | Server and screens (US server is "Later" too: build for Docker, run on the Mac until the owner decides); alerts follow the rule below | 10 clean sessions, restore test passes; a no-trade session with a known, fixed cause renders HANDLED, not NEEDS YOU |
 | 6 | Paper evidence on the ladder | the paper gate passes or the strategy is demoted |
 | 7 | Live micro, owner's written yes only | 50 live trades with slippage inside the model |
 
 Order of work: 1, 2a, 3, 4 (shares), then 5.
+
+## Alerts rule (owner 2026-12-04, board B-20261204-7; acceptance for phase 5)
+
+The system is automated, so the owner is not its debugger. Every alert has exactly one state:
+
+* **NEEDS YOU**: only an owner-only decision (CLAUDE.md) or a host click, with the exact step.
+* **HANDLED** (grey): an agent or the system owns it; says what happened, the cause if known, who acts, and when it is
+  next checked.
+* **RESOLVED**: the system confirmed the fix; the alert disappears.
+
+Alerts never ask the owner to diagnose. One alert appears once on a page. Expected states (a frozen or paused lane, a
+closed market, no signal) never raise an alert. Test: a no-trade session with a known, fixed cause renders HANDLED.
 
 ## Phase 1 slices (one PR into `v2` each; dependencies checked 2026-12-04)
 
@@ -39,9 +51,10 @@ Keep-list correction: `marketdata` (data provider interfaces) is core and stays;
 until phase 2a replaces them.
 
 - [x] **Slice 1** (2026-12-04): `kronos_shadow`, `nottaken`, `exposure`, `weekly`, `swing_replay` and their routes.
-- [ ] **Slice 2, research leaves:** `rotation`, `learning`, `export`, `entry_replay`, `exit_replay`. Their routes are
-  loaded together with others by the dashboard (`Promise.all` in `static/app.js` `loadMarket` and the Research page):
-  change those calls to tolerate a missing route first, in the same PR.
+- [x] **Slice 2, research leaves** (2026-12-04, Nightly): `rotation`, `learning`, `entry_replay`, `exit_replay` and
+  their routes; the Market and Research pages tolerate the missing routes. `export` stays for now: the Mac's launchd
+  job (`deploy/export_push.sh`, `install_mac.sh`, `setup_export.sh`) runs it, so it is reshaped with deploy in phase 5
+  (v2 data lives in the phase 2a Parquet store).
 - [ ] **Slice 3, the committee:** `committee`, `debate`, `decider`, `agents`, `exit_agent`, `journal`, `signals`.
   `engine.py` and `api.py` call them: entries go straight from strategy to risk with the committee removed;
   `regime.py` stops importing `agents`.

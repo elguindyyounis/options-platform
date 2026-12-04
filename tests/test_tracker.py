@@ -117,15 +117,6 @@ def test_the_tracker_endpoint_returns_criteria_marks_and_the_watch_list():
     assert set(body["horizons"]) == {"1", "3", "7", "30"} and body["findings"] == []
 
 
-def test_the_rotation_endpoint_reads_stored_scans():
-    manager = OrderManager(SimBroker(), Store(":memory:"))
-    engine = TradingEngine(manager, DemoDataProvider(), LiquidTrendStrategy(), default_config=EngineConfig())
-    with TestClient(create_app(manager, "t" * 24, engine, None)) as c:
-        assert c.get("/api/rotation").status_code == 401
-        body = c.get("/api/rotation", headers={"X-API-Token": "t" * 24}).json()
-    assert body["ready"] is False and body["sectors"] == [] and body["caveat"]
-
-
 @pytest.mark.parametrize("oi,bucket", [(None, "Missing"), (0, "Zero"), (1, "1 to 9"), (9, "1 to 9"), (10, "10 to 19"), (19, "10 to 19"),
                                        (20, "20 to 99"), (99, "20 to 99"), (100, "100 to 499"), (499, "100 to 499"), (500, "500 or more")])
 def test_open_interest_size_buckets_follow_the_alerter_cut_points(oi, bucket):

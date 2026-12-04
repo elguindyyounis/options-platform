@@ -1849,3 +1849,13 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   `archive/v1/` (moved unchanged, not weakened), removed `/api/kronos`, `/api/not-taken`, `/api/exposure`,
   `OPTPLAT_KRONOS` and `Engine.maybe_kronos`. `docs/V2_PLAN.md` now lists slices 2-5 with their dependencies and
   corrects the keep list (`marketdata` stays). 1230 tests pass. Merged by the agent in the owner conversation.
+
+## 2026-12-04 (Nightly, cloud, 16:28 UTC run): v2 phase 1, slice 2
+* No Mac access (no built-in browser in the cloud run): live checks not done; board verify rows unchanged.
+* On `v2`: archived `rotation`, `learning`, `entry_replay`, `exit_replay` with their tests (41, moved unchanged, plus the
+  rotation route test from `test_tracker.py`) to `archive/v1/`; removed `/api/rotation`, `/api/learning`,
+  `/api/shadow/exits`, `/api/shadow/entries`. Market and Research pages now `.catch` those two calls and say "archived".
+  `export` deferred to phase 5 (the Mac's launchd export job calls it). `docs/V2_PLAN.md`: alerts rule (B-20261204-7).
+* Verified: `python -m pytest -q` passes (1190; was 1230 before 41 moved, 1 new). New test: archived routes 404, the
+  dashboard tolerates them, modules not importable. Not verified: the dashboard in a browser.
+
