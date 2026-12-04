@@ -42,6 +42,10 @@ _TIMEOUTS = (TimeoutError, concurrent.futures.TimeoutError, asyncio.TimeoutError
 HIST_PER_10_MIN = 55          # IBKR allows 60 historical requests per 10 minutes; keep a margin
 HIST_MIN_GAP_S = 0.6
 VERIFY_MAX_AGE_S = 5.0
+# Read-only futures data check (owner 2026-12-05): which CME micro futures the probe may ask about, and the IBKR error
+# codes that mean the login lacks a live subscription (354 not subscribed; 10089/10090/10091/10168 delayed or partial).
+FUTURES_PROBE_SYMBOLS = frozenset({"MES", "MNQ"})
+NOT_SUBSCRIBED_CODES = frozenset({354, 10089, 10090, 10091, 10168})
 PRICE_TOLERANCE = 0.005
 TARGET_DTES = (14, 35, 70, 180)
 STRIKES_PER_EXPIRY = 3
@@ -185,6 +189,8 @@ class OwnIBKRFeed:
                 return {"rows": self.quotes([self._key(c) for c in json.loads(params["contracts"])])}
             if resource == "execution-quote":
                 return self.execution_quote(self._key(json.loads(params["contract"])))
+            if resource == "futures-probe":
+                return self.futures_probe(str(params.get("symbol", "")))
         except FeedError:
             raise
         except Exception as exc:  # noqa: BLE001 - one error type for callers; the cause is kept for the panel
@@ -429,6 +435,49 @@ class OwnIBKRFeed:
                         got[j] = t
             out += got
         return out
+
+    def futures_probe(self, symbol: str) -> dict:
+        """Read-only check (owner 2026-12-05, "I have CME don't I?"): does this IBKR login get LIVE quotes for a CME micro
+        future? Qualifies the front month and asks for one quote; IBKR answers with a price, or an error such as 354
+        ("not subscribed"). Data only: no order, no position, and nothing else in the platform uses futures."""
+        sym = symbol.upper()
+        if sym not in FUTURES_PROBE_SYMBOLS:
+            raise ValueError("futures probe: only " + ", ".join(sorted(FUTURES_PROBE_SYMBOLS)))
+        ib = self._session()
+        errors: list[tuple[int, str]] = []
+
+        def on_error(req_id: Any, code: Any, msg: Any = "", *rest: Any) -> None:
+            try:
+                errors.append((int(code), str(msg)[:200]))
+            except (TypeError, ValueError):
+                pass
+        event = getattr(ib, "errorEvent", None)
+        if event is not None:
+            event += on_error
+        try:
+            cont = [r for r in (self._run(ib.qualifyContractsAsync, self._api.ContFuture(sym, "CME", currency="USD")) or []) if r]
+            if len(cont) != 1:
+                return {"symbol": sym, "result": "NOT_LISTED", "errors": errors}
+            month = cont[0].lastTradeDateOrContractMonth
+            fut = [r for r in (self._run(ib.qualifyContractsAsync,
+                                         self._api.Future(sym, month, "CME", currency="USD")) or []) if r]
+            if len(fut) != 1:
+                return {"symbol": sym, "result": "NOT_LISTED", "contract_month": month, "errors": errors}
+            t = (list(self._run(ib.reqTickersAsync, fut[0], _timeout=FEED_CALL_TIMEOUT_S) or []) or [None])[0]
+        finally:
+            if event is not None:
+                event -= on_error
+        bid, ask = _num(getattr(t, "bid", None)), _num(getattr(t, "ask", None))
+        mdt = getattr(t, "marketDataType", None)
+        codes = {c for c, _ in errors}
+        if mdt == 1 and bid is not None and ask is not None and ask > 0:
+            result = "LIVE"
+        elif codes & NOT_SUBSCRIBED_CODES or mdt in (2, 3, 4):
+            result = "NOT_SUBSCRIBED"
+        else:
+            result = "NO_QUOTE"
+        return {"symbol": sym, "result": result, "contract_month": month, "bid": bid, "ask": ask,
+                "market_data_type": mdt, "errors": errors[:5]}
 
     # ---- resources ------------------------------------------------------------------------------------------------
     def history(self, symbol: str, interval: str = "1 day", completed_only: bool = False) -> dict:

@@ -1906,3 +1906,9 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   3. keepawake held the Mac awake only around market hours, so the night/weekend backfill could stall on idle sleep.
      It now also holds (same 3-minute self-expiring holds) while the backfill has days left, and lets go when done.
 * Verified: `python -m pytest -q` 1295 passed (11 new tests). Not verified: how IBKR answers for 2016-2019 minute bars.
+## 2026-12-05 — read-only futures data probe (owner: "I have CME don't I?")
+* `OwnIBKRFeed.futures_probe` + `GET /api/data-feed/futures-probe?symbol=MES|MNQ`: qualifies the CME front month and asks
+  IBKR for ONE quote; answers LIVE, NOT_SUBSCRIBED (error 354/10089/10090/10091/10168 or a delayed data type),
+  NOT_LISTED or NO_QUOTE. Data only: no order path, no futures anywhere else. Same token check as every route.
+* Tests: LIVE, NOT_SUBSCRIBED with the error listener removed afterwards, and refusal of any symbol but MES/MNQ.
+  1278 pass. Not verified live yet: merged after the 2026-12-04 session so the update's restart misses the 72-hour test.
