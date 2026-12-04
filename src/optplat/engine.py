@@ -952,6 +952,10 @@ class TradingEngine:
 
         if not cfg.auto_entries:
             return stop("Automatic entries are off")
+        from .lane_control import paused as lane_paused
+        why = lane_paused("main")
+        if why:
+            return stop(f"Main account {why}")
         if not cfg.auto_exits:
             return stop("Entries require automatic exits")
         if not trading_allowed:

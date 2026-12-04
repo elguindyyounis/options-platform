@@ -1830,3 +1830,16 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Also: docs/AGENTS.md now carries the owner's ERROR LOOP (2026-12-04).
 * Verified: `python -m pytest -q` 1267 passed (4 new; 3 fail on the old code). Not verified on the Mac (it updates from
   `stable`); not run against a real expired IBKR contract.
+
+## 2026-12-04 — owner conversation: start v2, freeze v1 after the 72-hour verdict
+* Owner decisions: start v2 and pause v1 lanes (yes); paid options history and a US server (later). Owner also asked for a
+  full assessment of how everything runs, with adjustments made without asking.
+* `lane_control.V1_FREEZE_AT` = 2026-12-05 09:00 UTC (Sat 16:00 Bangkok, after the 14:40 verdict): from then every lane,
+  the main account (engine entry gate) and every lab lane open nothing new; open trades keep their exits. Pausing only
+  removes entries, so it cannot add risk (hard rule 2). Tests: freeze on/off at the boundary, config cannot unfreeze,
+  frozen main account opens nothing, paused lanes no longer count as "switched on" for the quiet-day alarm (a real bug:
+  the owner-paused swing lanes would have alerted after 3 quiet sessions).
+* `docs/V2_PLAN.md`, CLAUDE.md direction, `docs/AGENTS.md` roster (one Nightly agent on the Mac replaces the blind
+  cloud Morning Brief, Builder and Lane Review). Tag `v1` on d1a4608; branch `v2`.
+* Merged by the agent in the owner conversation (CLAUDE.md rule 6). Not verified on the Mac: the freeze takes effect
+  Saturday; the Nightly run checks it.

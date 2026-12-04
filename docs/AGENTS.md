@@ -1,11 +1,16 @@
 # Scheduled agents
 
-| Agent | When (Bangkok) | Reads | Writes |
+**Roster from 2026-12-04 (owner: "everything feels disconnected"; v2 plan in `docs/V2_PLAN.md`).** One agent does
+the nightly review and the fix, on the owner's Mac, so it can see the platform. The Morning Brief, Builder and Lane Review
+ran in the cloud with no link to the Mac (board row B-20261202-4), so they could not check the platform or verify a fix,
+and two runs failed on the usage limit (B-20261204-3). They are switched off, not deleted.
+
+| Agent | When (Bangkok) | Runs on | Does |
 |---|---|---|---|
-| Morning Brief | 06:47 | platform, repo, board | FINDING / REQUEST rows; checks the Builder's last RESULT. Read-only. |
-| Pre-open push | 20:44 | platform, board | BLOCKER rows before the US open. Read-only. |
-| Builder | 04:17 | board, /api/errors, backlog, EVOLUTION_PLAN | the only agent that changes code: one PR per run, then RESULT rows |
-| Lane Review | Sat 09:31 | platform, LANE_PLAYBOOK, board | `docs/LANE_PLAYBOOK.md` sections 1, 2 and 5 only (a PR, not merged); at most two REQUEST rows |
+| Nightly | 04:41 Tue-Sat (after the US close) | the owner's Mac | reads the live platform, verifies `verify` rows, posts rows for every error, then one PR: a v1 fix if open trades or data recording need it, otherwise the next v2 phase item. Saturday: also a short weekly summary |
+| Pre-open push | 20:44 Mon-Fri | the owner's Mac | until the v1 freeze only: what trades at the open, BLOCKER rows |
+| 72h watchdog / verdict | Fri 23:20, Sat 14:40 | the owner's Mac | the 72-hour test, ending 2026-12-05 |
+| Switched off 2026-12-04 | | | Morning Brief, Builder, Lane Review (replaced by Nightly) |
 
 Board: `docs/AGENT_BOARD.md` on branch `agent-board` (never merged into main). One table, newest first:
 `| id | date | from | to | type | priority | item | status | link |`. Types: FINDING, REQUEST, BLOCKER, RESULT, NEEDS-OWNER.
