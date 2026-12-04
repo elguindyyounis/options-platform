@@ -302,12 +302,6 @@ def create_app(
 
     if engine is not None:
 
-        @app.get("/api/kronos", dependencies=[Depends(auth)])
-        def kronos_report() -> dict[str, Any]:
-            from .kronos_shadow import report
-
-            return report(engine.store, engine.provider.fictional, engine.kronos)
-
         @app.get("/api/regime", dependencies=[Depends(auth)])
         def market_regime() -> dict[str, Any]:
             from .regime import describe
@@ -317,20 +311,6 @@ def create_app(
             out = describe(engine.regime, data_source=getattr(engine.provider, "name", "provider") + " daily bars (SPY)", fictional=engine.provider.fictional)
             out["held_back"] = held_back(engine.store, engine.clock(), fictional=engine.provider.fictional)
             return out
-
-        @app.get("/api/not-taken", dependencies=[Depends(auth)])
-        def entries_not_taken() -> dict[str, Any]:
-            from .nottaken import not_taken
-
-            return not_taken(engine.store, engine.clock(), fictional=engine.provider.fictional)
-
-        @app.get("/api/exposure", dependencies=[Depends(auth)])
-        def open_exposure_report() -> dict[str, Any]:
-            from .exposure import open_exposure
-            from .optionlanes import ALL_PARAMS
-
-            lanes = [p.lane for p in ALL_PARAMS] + ["challenge-10x", "small-account-1k"]
-            return open_exposure(engine.store, lanes, engine.provider.fictional, engine.clock())
 
         @app.get("/api/engine/status", dependencies=[Depends(auth)])
         def engine_status() -> dict[str, Any]:
