@@ -1814,3 +1814,19 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   Closed by hand on Fri 11:20 Bangkok; data back within a minute.
 * `feed_alarm.problem` now ends every data alarm with how to clear that (click Cancel on the dialog). Test added; fails
   on the old text. Not verified live (needs a market-hours outage). Merged by the agent working with the owner (rule 6).
+
+## 2026-12-04 (Builder, scheduled 12:43 Bangkok): trades held past expiry settle at intrinsic (board B-20261204-1)
+
+* Dashboard not reachable from this cloud run (no link to the Mac), so /api/errors, /api/alltrades and the bad-trading
+  triggers were not read; picked from the board and the 72-hour test log. No workable open Builder P1/P2 (T-20261130-1/2
+  wait on B-20261130-3; B-20261202-5/6 are the owner's).
+* Found by reading the exits: `_short_exit` (all short-term lanes, `small-account-1k`, `challenge-10x`) and `_lab_exit` had no
+  expiry rule. A trade carried past its contract's expiry has no quote, so it stayed open for ever: cost held as open, result
+  never counted. At risk now: shortterm-options-aggr COIN 261204C110 / 261204P107 (expire 2026-12-04) if tonight's close is
+  missed again.
+* Change: `OptionLane._settle_expired` closes such a trade as `expired_unmarked` at intrinsic value on the underlying's
+  expiry-day close (daily bars); with no such close it stays open with an error, never a made-up price. Same reason code and
+  text the swing lanes already use. No threshold, size or verification rule changed for any tradable contract.
+* Also: docs/AGENTS.md now carries the owner's ERROR LOOP (2026-12-04).
+* Verified: `python -m pytest -q` 1267 passed (4 new; 3 fail on the old code). Not verified on the Mac (it updates from
+  `stable`); not run against a real expired IBKR contract.
