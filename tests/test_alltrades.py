@@ -138,3 +138,26 @@ def test_every_lane_says_what_capital_it_works_with(parts):
         assert x["return_pct"] == round(x["realized_pnl"] / cap["amount"] * 100, 2)
     if "challenge-10x" in by:
         assert by["challenge-10x"]["capital"]["amount"] == ch_mod.START_EQUITY and by["challenge-10x"]["capital"]["basis"] == "balance"
+
+
+def test_promoted_lab_lane_trades_are_listed(parts):
+    """Board 72h watchdog 2026-12-04: lab-lane trades were missing from /api/alltrades and its window P&L."""
+    from optplat import lab_lanes as ll
+    manager, engine = parts
+    ll._save(engine.store, {"lab-orb-30-short": {"fictional": True, "setup": "orb-30", "direction": "short (puts)", "status": "active"},
+                            "lab-real-only": {"fictional": False, "setup": "gap-go", "direction": "short (puts)", "status": "active"}})
+    a = engine.store.lane_open("lab-orb-30-short", "SPY", T0, 2.0, 1, True, opt_payload())
+    engine.store.lane_close(a, T0 + timedelta(hours=1), 2.5, "setup_target", {"fees_close": 0.65})
+    engine.store.lane_open("lab-orb-30-short", "QQQ", T0 + timedelta(minutes=5), 1.0, 1, True,
+                           opt_payload(contract="QQQ   261211P00600000", strike=600.0))
+    engine.store.lane_open("lab-real-only", "SPY", T0, 1.0, 1, False, opt_payload())
+    out = build_all(manager, engine.store, True, T0 + timedelta(hours=2), engine.option_lanes)
+    lab = [r for r in out["trades"] if r["source"] == "lab-orb-30-short"]
+    assert len(lab) == 2 and all(r["instrument"] == "options" and r["horizon"] == "Intraday lab" for r in lab)
+    done = next(r for r in lab if r["status"] == "CLOSED")
+    assert done["pnl"] == round((2.5 - 2.0) * 100 - 0.65 - 0.65, 2) and "target" in done["exit_text"]
+    assert not any(r["source"] == "lab-real-only" for r in out["trades"])   # real and fictional ledgers stay apart
+    src = next(s for s in out["sources"] if s["source"] == "lab-orb-30-short")
+    assert (src["total"], src["open"], src["closed"]) == (2, 1, 1) and src["label"] == "Lab: orb-30 short (puts)"
+    assert out["summary"]["options"]["closed"] == 1 and out["summary"]["options"]["realized_pnl"] == done["pnl"]
+

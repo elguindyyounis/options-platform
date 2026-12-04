@@ -1860,3 +1860,12 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 - Not changed: the two open share trades keep their normal exits (a pause never closes positions). The v1 freeze on
   2026-12-05 09:00 UTC stops every v1 lane anyway; shares come back only as a v2 investing strategy.
 - Not verified: the preview on the Mac after deploy until the next plan rebuild.
+
+## 2026-12-04 (Nightly, second run, from the 72-hour watchdog's rows): lab-lane trades in /api/alltrades
+* Watchdog (no GitHub write access) found live: lab-gap-go-short (2 open) and lab-orb-30-short (1 open) in
+  /api/lab-lanes but not in /api/alltrades, so the Trades page, lane totals and Saturday's 72-hour window P&L left them out.
+  Confirmed in code: `alltrades.build_all` never read the `lab_lanes` registry.
+* Fix: `_lab_rows` lists every registered lab lane's ledger (real and fictional kept apart), with text for the lab's
+  `setup_*` exit reasons. Display only: no entry, exit, size, risk or auth change.
+* Verified: `python -m pytest -q` 1275 passed; the new test fails on the old code. Not verified on the Mac (it updates from
+  `stable`); the watchdog's own patch was used as a reference and re-checked, not applied blindly.

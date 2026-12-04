@@ -67,6 +67,31 @@ def _lane_rows(rep: dict[str, Any], source: str, source_label: str, horizon: str
     return rows
 
 
+LAB_EXIT_TEXT = {
+    "setup_stop": "The lab setup's own stop on the underlying was hit.",
+    "setup_target": "The lab setup's own target on the underlying was hit.",
+    "setup_trail": "The lab setup's trailing stop on the underlying was hit.",
+    "setup_time": "The lab setup's time limit passed.",
+}
+
+
+def _lab_rows(store: Any, fictional: bool, now: datetime) -> list[dict[str, Any]]:
+    """The promoted lab lanes' trades. Found 2026-12-04 (72-hour watchdog): they were left out, so the Trades page, the
+    lane totals and the 72-hour window P&L missed the open lab puts. Same ledger shape as the other option lanes."""
+    from .lab_lanes import registry
+    from .optionlanes import EXIT_TEXT, LIMITATIONS
+    from .shortterm import lane_report
+
+    rows: list[dict[str, Any]] = []
+    for lid, entry in sorted(registry(store).items()):
+        if bool(entry.get("fictional")) != bool(fictional):
+            continue
+        rep = lane_report(store, lid, fictional, now, rules=(), limitations=LIMITATIONS, symbols=entry.get("symbols") or (),
+                          exit_text={**EXIT_TEXT, **LAB_EXIT_TEXT})
+        label = f"Lab: {entry.get('setup', lid)} {entry.get('direction', '')}".strip()
+        rows += _lane_rows(rep, lid, label, "Intraday lab", "options")
+    return rows
+
 def lane_capital(manager: Any, option_lanes: Any) -> dict[str, dict[str, Any]]:
     """The capital each book works with, so a result can be read against it (owner, 2026-11-28: "not being able to see the
     starting capital is kind of weird"). Display only; nothing here sizes a trade.
@@ -115,6 +140,7 @@ def build_all(manager: Any, store: Any, fictional: bool, now: datetime, option_l
         from .small_account import LANE as SMALL_LANE
 
         rows += _lane_rows(option_lanes.small.report(now), SMALL_LANE, "$1,000 account", "Short-term", "options")
+    rows += _lab_rows(store, fictional, now)
     rows += _lane_rows(sw_mod.build_report(store, fictional, now), sw_mod.LANE, "Swing, shares", "Swing", "shares")
     rows += _lane_rows(st_mod.build_report(store, fictional, now), st_mod.LANE, "Short-term, shares", "Short-term", "shares")
     rows.sort(key=lambda r: r["opened_at"] or "", reverse=True)
