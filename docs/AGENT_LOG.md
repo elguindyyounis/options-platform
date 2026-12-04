@@ -1843,3 +1843,13 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   cloud Morning Brief, Builder and Lane Review; creating it needs the owner's approval). Snapshot branch `v1` = d1a4608 (tag pushes are refused by the session proxy); branch `v2`.
 * Merged by the agent in the owner conversation (CLAUDE.md rule 6). Not verified on the Mac: the freeze takes effect
   Saturday; the Nightly run checks it.
+
+## 2026-12-04: the next-open preview respects lane pauses (owner: "stop with the shares account")
+- The owner asked to stop the shares lane until shares come back as investing strategies. `swing-pullback` was already
+  paused in `lane_control.PAUSED_BY_OWNER` (2026-12-02) and has opened nothing since 2026-11-24, but the next-open
+  preview ignored pauses and kept listing share buys as "Likely buy" (XLF, XLV on 12-03; XLB, XLRE, MCD on 12-04).
+- Fix: `nextsession.mark_paused` moves a paused lane's buys and queued lines into `blocked` ("lane paused: ...") and
+  keeps its holds and exits. `/api/swing` now also returns `paused`. Tests added; full suite passes (1274).
+- Not changed: the two open share trades keep their normal exits (a pause never closes positions). The v1 freeze on
+  2026-12-05 09:00 UTC stops every v1 lane anyway; shares come back only as a v2 investing strategy.
+- Not verified: the preview on the Mac after deploy until the next plan rebuild.

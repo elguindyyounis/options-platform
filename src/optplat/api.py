@@ -519,8 +519,11 @@ def create_app(
         def swing_report() -> dict[str, Any]:
             from .swing import build_report
 
+            from .lane_control import paused
+            from .swing import LANE
+
             return {**build_report(engine.store, engine.provider.fictional, engine.clock()),
-                    "enabled": engine.config().swing_enabled}
+                    "enabled": engine.config().swing_enabled, "paused": paused(LANE, now=engine.clock())}
 
         @app.post("/api/swing/step", dependencies=[Depends(auth)])
         def swing_step() -> dict[str, Any]:
