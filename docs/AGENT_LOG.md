@@ -1891,3 +1891,18 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   it starts at 2016-01-04 instead of 2019, and stores under `~/OptionsData/ibkr/underlying_1min/` (market data stays on
   the Mac, outside the repo) unless `OPTPLAT_HISTORY_DIR` is set. Nothing had been fetched yet (the market was open
   since the merge), so nothing moves. 1284 passed.
+
+## 2026-12-04 22:40 UTC (scheduled check of #181/#182, owner chat session): minute backfill running; three fixes
+* Mac on build 44c2ff4: SPY 114 and QQQ 107 days stored (newest 2026-12-03, oldest 2026-06-24) since Friday's close,
+  no missing minutes, last_error empty, IBKR history use 47 of 55 per 10 minutes. The 5 "no session" days were real
+  holidays (Thanksgiving, Labor Day, July 3).
+* Fixes (raised in START-HERE by another owner chat, all in my own #181 code):
+  1. An empty minute answer was stored as "no session" forever; ib_async returns an empty list on IBKR errors, and the
+     holiday table covers only 2026-2027. Now each year's trading days come from one IBKR daily-bar request per symbol;
+     a day without a daily bar is a holiday; an empty minute answer on a trading day is retried after 6 hours and
+     listed as failed after 3 tries. Old "no_session" entries are dropped so they are checked again.
+  2. The backfill could use up the 10-minute IBKR history window right before the open. Now it stops 30 minutes
+     before the open and starts 30 minutes after the close.
+  3. keepawake held the Mac awake only around market hours, so the night/weekend backfill could stall on idle sleep.
+     It now also holds (same 3-minute self-expiring holds) while the backfill has days left, and lets go when done.
+* Verified: `python -m pytest -q` 1295 passed (11 new tests). Not verified: how IBKR answers for 2016-2019 minute bars.

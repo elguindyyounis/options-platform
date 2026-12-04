@@ -4,6 +4,9 @@ Owner decision 2026-11-30. macOS only. While the loop runs, from 90 minutes befo
 days, it renews a short ``caffeinate -i -s`` hold every minute. Each hold ends by itself after a few minutes, so a
 crashed or stopped server never keeps the Mac awake. It places no orders and changes no setting.
 
+It also holds while a data download still has days left (``busy``, e.g. the SPY/QQQ minute backfill, which runs only
+while the market is closed: nights and weekends would otherwise stall on idle sleep), and lets go once it is done.
+
 Limits: a closed laptop lid (with no external display) still sleeps, and ``-s`` (no system sleep) only applies on
 power; ``-i`` (no idle sleep) works on battery too. Off with ``OPTPLAT_KEEP_AWAKE=0``.
 """
@@ -30,8 +33,9 @@ def wanted(now: datetime) -> bool:
 class KeepAwake:
     def __init__(self, loop_running: Callable[[], bool], *,
                  clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-                 spawn: Callable[..., Any] = subprocess.Popen) -> None:
-        self._loop_running, self._clock, self._spawn = loop_running, clock, spawn
+                 spawn: Callable[..., Any] = subprocess.Popen,
+                 busy: Callable[[], bool] = lambda: False) -> None:
+        self._loop_running, self._clock, self._spawn, self._busy = loop_running, clock, spawn, busy
         self._proc: Any = None
         self._stop = threading.Event()
         self.active = False
@@ -40,7 +44,7 @@ class KeepAwake:
     def tick(self) -> None:
         if self._proc is not None:
             self._proc.poll()  # reap a finished hold; a running one keeps going and is reaped later
-        if not (self._loop_running() and wanted(self._clock())):
+        if not (self._loop_running() and (wanted(self._clock()) or self._downloading())):
             self.active = False
             return
         try:
@@ -50,6 +54,12 @@ class KeepAwake:
             self.active, self.last_error = False, type(exc).__name__
             return
         self.active, self.last_error = True, None
+
+    def _downloading(self) -> bool:
+        try:
+            return bool(self._busy())
+        except Exception:  # noqa: BLE001 - a broken check never keeps the Mac awake
+            return False
 
     def start(self) -> None:
         def run() -> None:

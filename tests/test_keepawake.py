@@ -48,3 +48,24 @@ def test_missing_caffeinate_is_reported_not_raised():
     ka = KeepAwake(lambda: True, clock=lambda: ny(2026, 12, 1, 10, 0), spawn=boom)
     ka.tick()
     assert ka.status() == {"active": False, "last_error": "FileNotFoundError"}
+
+
+def test_holds_after_hours_while_a_download_has_days_left_and_lets_go_when_done():
+    calls, busy = [], [True]
+    ka = KeepAwake(lambda: True, clock=lambda: ny(2026, 12, 5, 2, 0),   # Saturday night: market wanted() is False
+                   spawn=lambda args, **kw: calls.append(args) or FakeProc(), busy=lambda: busy[0])
+    ka.tick()
+    assert ka.active and calls == [CAFFEINATE]
+    busy[0] = False
+    ka.tick()
+    assert not ka.active and len(calls) == 1
+
+
+def test_a_broken_download_check_never_keeps_the_mac_awake():
+    def boom():
+        raise RuntimeError("x")
+    calls = []
+    ka = KeepAwake(lambda: True, clock=lambda: ny(2026, 12, 5, 2, 0),
+                   spawn=lambda args, **kw: calls.append(args) or FakeProc(), busy=boom)
+    ka.tick()
+    assert not ka.active and calls == []
