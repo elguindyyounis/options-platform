@@ -1843,3 +1843,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   cloud Morning Brief, Builder and Lane Review; creating it needs the owner's approval). Snapshot branch `v1` = d1a4608 (tag pushes are refused by the session proxy); branch `v2`.
 * Merged by the agent in the owner conversation (CLAUDE.md rule 6). Not verified on the Mac: the freeze takes effect
   Saturday; the Nightly run checks it.
+
+## 2026-12-04 — one recurring agent (owner conversation)
+* Owner: "I'm scared we're creating too many agents that are disconnected". Switched off the Morning Brief, Lane Review
+  and Pre-open push; the Builder became the Nightly agent (review + verify + one PR, v2 direction). Creating a new
+  Mac-linked agent was refused by the session's permission check, so the Nightly agent stays in the cloud until the
+  owner turns on "Require this computer" for it. `docs/AGENTS.md` roster updated. Merged by the agent in the owner
+  conversation (CLAUDE.md rule 6).
