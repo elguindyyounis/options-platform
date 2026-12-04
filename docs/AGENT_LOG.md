@@ -1883,3 +1883,7 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   convert. No order, risk, exit or auth change; research data never feeds an order.
 * Verified: `python -m pytest -q` 1283 passed (8 new tests with a test-fixture feed). Not verified: real IBKR answers
   for old dates (how far back 1-minute bars go on this account), until it runs on the Mac tonight.
+* Also fixed in the same PR: CI failed 86 API tests on a fresh install. fastapi 0.165.1 (released this week) calls
+  opentelemetry-api's `get_logger` in a way 1.46.0 rejects, so every HTTP request raised TypeError. A fresh install on
+  the Mac would have broken the Desk the same way. `pyproject.toml` now caps `opentelemetry-api<1.46` (already a fastapi
+  dependency; no new package). Verified in a clean venv: 86 failures before the cap, 1283 passed after.
