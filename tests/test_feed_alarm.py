@@ -113,3 +113,12 @@ def test_main_sends_the_not_flat_alert_even_after_the_close_and_keeps_both_state
     # the platform not answering keeps the flat state rather than sending a false all-clear
     assert fa.main(later + timedelta(minutes=10), lambda u, t: None, lambda m, t: sent.append(m), tmp_path) is None
     assert json.loads((tmp_path / "feed_alarm.json").read_text())["flat"] == {"ids": ["7"]}
+
+
+def test_data_alarms_say_how_to_clear_an_open_gateway_dialog():
+    # 2026-12-03: an open Configuration window in IB Gateway blocked the API for a whole session.
+    for issue in (fa.problem(OPEN, feed(connected=False, state="DEGRADED"), NOW),
+                  fa.problem(OPEN, feed(age_s=900), NOW),
+                  fa.problem(OPEN, feed(age_s=None), NOW)):
+        assert "Configuration" in issue and "Cancel" in issue
+    assert fa.problem(OPEN, feed(), NOW) is None
