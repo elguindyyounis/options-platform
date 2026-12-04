@@ -13,7 +13,7 @@ Paper only. Nothing here is evidence of an edge.
   v1 lane, the main account and every lab lane stop opening trades. Open trades keep their exits. Market-data
   recording, the shadow book and the nightly intraday lab keep running.
 * **`main` keeps v1** and takes only fixes that keep open trades exiting correctly and data recording healthy.
-* **v1 is tagged `v1`.** v2 work happens on the long-lived branch `v2`, through PRs named
+* **v1 is saved as branch `v1`** (d1a4608, a fixed snapshot: never commit to it). v2 work happens on the long-lived branch `v2`, through PRs named
   `agent/<yyyy-mm-dd>-v2-<topic>` into `v2`. Same CLAUDE.md hard rules. `v2` merges into `main` only when phase 5 passes.
 * The 72-hour test's "PASS unlocks a $1,000 live path for `small-account-1k`" is superseded: real money now comes only
   through the v2 ladder (stage 3, the owner's written yes).

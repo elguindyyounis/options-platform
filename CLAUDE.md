@@ -40,7 +40,7 @@ money, risk limits, brokers, or credentials. Agents improve the code around thos
 
 ## Direction (owner, 2026-12-04): v2
 
-Read `docs/V2_PLAN.md` first. The owner chose the v2 rebuild. v1 (this `main`, tagged `v1`) is frozen from
+Read `docs/V2_PLAN.md` first. The owner chose the v2 rebuild. v1 (this `main`; snapshot on branch `v1`) is frozen from
 2026-12-05 09:00 UTC: no lane or account opens new trades (`lane_control.V1_FREEZE_AT`); open trades keep their exits.
 On `main`, fix only what keeps open trades exiting and data recording healthy. New work goes to branch `v2` through
 `agent/<yyyy-mm-dd>-v2-<topic>` PRs, in the phase order of `docs/V2_PLAN.md`. Paid data and a cloud server are still
