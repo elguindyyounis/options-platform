@@ -168,6 +168,20 @@ def create_app(
             return {"provider": getattr(prov, "name", type(prov).__name__), "fictional": bool(getattr(prov, "fictional", False)),
                     "connection": health, "by_source": by_source, "rows": rows[:300]}
 
+    if engine is not None:
+        @app.get("/api/data-feed/futures-probe", dependencies=[Depends(auth)])
+        def futures_probe(symbol: str = "MES") -> dict[str, Any]:
+            """Read-only: does this IBKR login get live CME data for a micro future (MES or MNQ)? One quote, no orders."""
+            transport = getattr(engine.provider, "_request", None)
+            if transport is None or not hasattr(transport, "futures_probe"):
+                raise HTTPException(status_code=409, detail="The platform's own IBKR feed is not in use")
+            try:
+                return transport.futures_probe(symbol)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:  # noqa: BLE001 - report the failure, never raise into the server
+                return {"symbol": symbol.upper(), "result": "ERROR", "error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         try:

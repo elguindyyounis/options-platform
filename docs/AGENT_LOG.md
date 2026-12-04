@@ -1869,3 +1869,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   `setup_*` exit reasons. Display only: no entry, exit, size, risk or auth change.
 * Verified: `python -m pytest -q` 1275 passed; the new test fails on the old code. Not verified on the Mac (it updates from
   `stable`); the watchdog's own patch was used as a reference and re-checked, not applied blindly.
+
+## 2026-12-05 — read-only futures data probe (owner: "I have CME don't I?")
+* `OwnIBKRFeed.futures_probe` + `GET /api/data-feed/futures-probe?symbol=MES|MNQ`: qualifies the CME front month and asks
+  IBKR for ONE quote; answers LIVE, NOT_SUBSCRIBED (error 354/10089/10090/10091/10168 or a delayed data type),
+  NOT_LISTED or NO_QUOTE. Data only: no order path, no futures anywhere else. Same token check as every route.
+* Tests: LIVE, NOT_SUBSCRIBED with the error listener removed afterwards, and refusal of any symbol but MES/MNQ.
+  1278 pass. Not verified live yet: merged after the 2026-12-04 session so the update's restart misses the 72-hour test.
