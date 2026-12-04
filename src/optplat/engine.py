@@ -611,6 +611,27 @@ class TradingEngine:
             except Exception:  # noqa: BLE001
                 pass
 
+    def maybe_minute_history(self) -> None:
+        """SPY/QQQ 1-minute history backfill (v2 phase 2a), a few IBKR requests per loop while the market is closed,
+        in the background. Research data only. Never raises."""
+        try:
+            import threading as _t
+
+            from . import minute_history as mh
+
+            if getattr(self, "minute_backfill", None) is None:
+                feed = mh.find_feed(self.provider)
+                if feed is None or self.provider.fictional:
+                    return
+                self.minute_backfill = mh.MinuteBackfill(feed, mh.default_root(), clock=self.clock)
+            t = getattr(self, "_minute_thread", None)
+            if t is not None and t.is_alive():
+                return
+            self._minute_thread = _t.Thread(target=self.minute_backfill.step, name="minute-history", daemon=True)
+            self._minute_thread.start()
+        except Exception:  # noqa: BLE001
+            return
+
     def maybe_kronos(self) -> None:
         """Kronos shadow forecasts (K1), when switched on and the market is open. Record-only; never raises."""
         try:
@@ -1225,6 +1246,7 @@ class Runner:
                 self.engine.maybe_shortterm()
                 self.engine.maybe_kronos()
                 self.engine.maybe_intraday_lab()
+                self.engine.maybe_minute_history()
                 self.engine.maybe_swing()
                 self.engine.maybe_next_session_plan()
             except Exception as exc:  # noqa: BLE001 - keep the loop alive; the error is surfaced in status

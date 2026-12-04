@@ -253,7 +253,11 @@ def main() -> None:
     if sys.platform == "darwin" and os.environ.get("OPTPLAT_MANAGED") == "1" \
             and os.environ.get("OPTPLAT_KEEP_AWAKE", "1") != "0":
         from .keepawake import KeepAwake
-        runner.keep_awake = KeepAwake(runner.running)  # owner 2026-11-30: Mac stays awake around market hours
+        def downloading() -> bool:
+            job = getattr(engine, "minute_backfill", None)
+            return job is not None and job.has_work()
+        # owner 2026-11-30: Mac stays awake around market hours; also while the minute backfill has days left
+        runner.keep_awake = KeepAwake(runner.running, busy=downloading)
         runner.keep_awake.start()
     dashboard = f"http://127.0.0.1:{port}"
     print(f"Dashboard: {dashboard}   broker={which}   data={data}", flush=True)

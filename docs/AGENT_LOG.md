@@ -1870,6 +1870,42 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Verified: `python -m pytest -q` 1275 passed; the new test fails on the old code. Not verified on the Mac (it updates from
   `stable`); the watchdog's own patch was used as a reference and re-checked, not applied blindly.
 
+## 2026-12-05 (owner in conversation): v2 phase 2a, SPY/QQQ 1-minute history from IBKR
+* Owner said "yes" to the research-first plan (ASSESSMENT-2026-12-05): Gate A on Dec 20 needs SPY/QQQ 1-minute history
+  back to 2019 to backtest the opening-range breakout and noise-area momentum on shares.
+* `ibkr_feed.minute_bars` asks the platform's own read-only feed (client 72) for one regular session of 1-minute TRADES
+  bars, through its existing pacing and breaker. `minute_history.MinuteBackfill` runs only while the market is closed,
+  25 requests per engine loop in a background thread, newest day first, and resumes (stored days and days with no
+  session are never asked again). One gzip CSV per symbol per day under `<db dir>/history/ibkr_1min/`, plus
+  `quality.json` (short days, missing minutes). `GET /api/minute-history` shows progress and gaps.
+* Why `main` and not the `v2` branch: the only running IBKR connection is the v1 process on the Mac; this is data
+  recording, which the v1 freeze allows. v2 reads the files. CSV instead of Parquet: no new dependency; phase 3 can
+  convert. No order, risk, exit or auth change; research data never feeds an order.
+* Verified: `python -m pytest -q` 1283 passed (8 new tests with a test-fixture feed). Not verified: real IBKR answers
+  for old dates (how far back 1-minute bars go on this account), until it runs on the Mac tonight.
+* Also fixed in the same PR: CI failed 86 API tests on a fresh install. fastapi 0.165.1 (released this week) calls
+  opentelemetry-api's `get_logger` in a way 1.46.0 rejects, so every HTTP request raised TypeError. A fresh install on
+  the Mac would have broken the Desk the same way. `pyproject.toml` now caps `opentelemetry-api<1.46` (already a fastapi
+  dependency; no new package). Verified in a clean venv: 86 failures before the cap, 1283 passed after.
+* Follow-up (same day): the minute backfill now matches DATA-PLAN-2026-12-05 set D (agreed in another owner chat):
+  it starts at 2016-01-04 instead of 2019, and stores under `~/OptionsData/ibkr/underlying_1min/` (market data stays on
+  the Mac, outside the repo) unless `OPTPLAT_HISTORY_DIR` is set. Nothing had been fetched yet (the market was open
+  since the merge), so nothing moves. 1284 passed.
+
+## 2026-12-04 22:40 UTC (scheduled check of #181/#182, owner chat session): minute backfill running; three fixes
+* Mac on build 44c2ff4: SPY 114 and QQQ 107 days stored (newest 2026-12-03, oldest 2026-06-24) since Friday's close,
+  no missing minutes, last_error empty, IBKR history use 47 of 55 per 10 minutes. The 5 "no session" days were real
+  holidays (Thanksgiving, Labor Day, July 3).
+* Fixes (raised in START-HERE by another owner chat, all in my own #181 code):
+  1. An empty minute answer was stored as "no session" forever; ib_async returns an empty list on IBKR errors, and the
+     holiday table covers only 2026-2027. Now each year's trading days come from one IBKR daily-bar request per symbol;
+     a day without a daily bar is a holiday; an empty minute answer on a trading day is retried after 6 hours and
+     listed as failed after 3 tries. Old "no_session" entries are dropped so they are checked again.
+  2. The backfill could use up the 10-minute IBKR history window right before the open. Now it stops 30 minutes
+     before the open and starts 30 minutes after the close.
+  3. keepawake held the Mac awake only around market hours, so the night/weekend backfill could stall on idle sleep.
+     It now also holds (same 3-minute self-expiring holds) while the backfill has days left, and lets go when done.
+* Verified: `python -m pytest -q` 1295 passed (11 new tests). Not verified: how IBKR answers for 2016-2019 minute bars.
 ## 2026-12-05 — read-only futures data probe (owner: "I have CME don't I?")
 * `OwnIBKRFeed.futures_probe` + `GET /api/data-feed/futures-probe?symbol=MES|MNQ`: qualifies the CME front month and asks
   IBKR for ONE quote; answers LIVE, NOT_SUBSCRIBED (error 354/10089/10090/10091/10168 or a delayed data type),
