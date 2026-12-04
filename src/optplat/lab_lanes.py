@@ -215,6 +215,8 @@ class LabLane(OptionLane):
 
     def _lab_exit(self, t: dict[str, Any], d: Optional[il.Day], ctx: Any, mark: Optional[tuple[float, float]],
                   now: datetime, out: dict[str, Any], held: list[dict[str, Any]]) -> None:
+        if self._settle_expired(t, now, out, held):        # expired contracts have no quote (board B-20261204-1)
+            return
         reason: Optional[str] = None
         if datetime.fromisoformat(t["opened_at"]).astimezone(NY).date() != now.astimezone(NY).date():
             reason = "carried_over"

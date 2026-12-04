@@ -135,6 +135,8 @@ Existing items, in order:
 
 000000. **Regime follow-ups (2026-11-24).** Feed the scan's breadth (share of names up) into `RegimeSource`; record the regime reading on every shadow follow for R1; show the regime as a pill on the Desk; add the guard to the swing and short-term share lanes; consider market-trend alignment (puts only when SPY is not in an uptrend) as hypothesis R2.
 
+* **Swing lanes' expired-contract close uses the latest daily close, and 0 when no bars** (found 2026-12-04 while fixing B-20261204-1): `_long_exit` settles at `intrinsic(spot=r["close"])`, the newest completed daily close, which is not the expiry-day close when checked days later, and records 0 when the daily read fails. Use `_settle_expired` there too (with a test).
+
 ## Blocked on a human
 
 * **Closing a day-only trade when IBKR cannot verify a bid** (found 2026-12-02, B-20261201-3): today the trade is carried overnight and an alert fires. Options for the owner: close at the last unverified mark after N failed tries (records a fill price IBKR did not verify), or start the flat-time close earlier. Both change exit behaviour, so they wait for the owner. Related: on early-close days (next: 2026-12-24, close 13:00) the short-term lanes may enter until 15:00 and flat by 15:45, both after the close, so a morning trade is carried; the alert now fires at 13:05, but the flat time itself is an exit-rule decision.
@@ -178,6 +180,8 @@ Existing items, in order:
 * Multi-leg support is deliberately out of scope until single-leg paper results are understood.
 
 ## Done
+
+* **Short-term and lab trades held past expiry settle at intrinsic** (board B-20261204-1, Builder 2026-12-04): a trade carried past its contract's expiry (IBKR could not verify a bid at the close, as on 2026-12-03) had no way out, because an expired contract has no quote: `carried_over` waited for ever, the cost stayed counted as open (the $1k lane's 25% room) and the result was never recorded. `OptionLane._settle_expired` (used by every short-term lane, `small-account-1k`, `challenge-10x` and the lab lanes) closes it as `expired_unmarked` at intrinsic value on the expiry-day close from daily bars; with no such close it stays open and says so. Swing lanes keep their older rule (latest daily close; 0 when none), noted as a follow-up below.
 
 * **Intraday lab reads its whole stored history** (board B-20261203-1, Builder 2026-12-03): `load_bars` read only the newest 5,000 stored 5-minute bars (about 64 sessions), so the lab's history could never grow past ~64 days although the store keeps 400 days and the lab says the history grows every run; a 6-month backfill would also have been ignored. It now reads every stored bar from the last 400 days (`intraday_lab.HISTORY_DAYS`, `Store.intraday_history_since`). Runtime is linear in sessions (synthetic: 4 names, 60 sessions 4 s, 120 sessions 8.5 s). Lab rules and pass bar unchanged.
 

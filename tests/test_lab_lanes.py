@@ -143,3 +143,20 @@ def test_a_skipped_entry_says_which_limit_removed_each_contract():
     assert ol.pick_contract(snap, Right.PUT, now, p, verify_later=True) is None
     why = ol.why_no_pick(snap, Right.PUT, now, p)
     assert "3 puts in 7-14 DTE" in why and "volume unknown 1" in why and "open interest unknown 1" in why and "spread 1" in why
+
+
+def test_a_lab_trade_held_past_expiry_settles_at_intrinsic():
+    """Board B-20261204-1: a carried lab trade whose contract expired had no quote and stayed open for ever."""
+    from optplat.marketdata import Bar
+    box = [T0 + timedelta(minutes=5, seconds=30)]
+    lanes, prov, store = lane_and_feed(bars_for([]), box)
+    lanes.step()
+    t = store.lane_trades("lab-orb5-qqq", True, 10)[0]
+    o = t["open_payload"]
+    expiry = date.fromisoformat(o["expiry"])
+    prov.quotes_for = lambda contracts: []
+    prov.daily = {t["symbol"]: [Bar(expiry, o["strike"] - 1.0, 1e6)]}     # a call $1 out of the money: worth 0
+    box[0] = datetime.combine(expiry + timedelta(days=1), datetime.min.time(), NY).replace(hour=10).astimezone(timezone.utc)
+    out = lanes.step()
+    done = store.lane_trades("lab-orb5-qqq", True, 10)[0]
+    assert done["closed_at"] and done["close_reason"] == "expired_unmarked" and done["exit_price"] == 0.0, out

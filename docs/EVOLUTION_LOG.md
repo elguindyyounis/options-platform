@@ -26,3 +26,4 @@ One line per run. Columns: date, followed candidates, trading days of shadow boo
 | 2026-11-29 | unknown (data repo not attached) | unknown | 0 / 0 (X6 criteria written; replay built) | none (X6 exit-agent replay on recorded paths; waits for paths with closes) |
 | 2026-11-30 | unknown (data repo not attached) | unknown | 0 / 0 (E5 criteria written; replay built) | none (E5 open-interest confirmation replay in entry_replay; waits for data) |
 | 2026-12-03 (Builder) | unknown (no Mac access from the cloud run) | unknown | 0 / 0 | none (intraday lab now reads its whole stored history, up to 400 days, instead of the newest ~64 sessions) |
+| 2026-12-04 (Builder) | unknown (no Mac access from the cloud run) | unknown | 0 / 0 | none (short-term and lab trades held past expiry now settle at intrinsic instead of staying open for ever) |

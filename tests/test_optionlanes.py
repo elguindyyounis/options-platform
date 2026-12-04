@@ -717,3 +717,43 @@ def test_a_check_with_no_current_scan_says_so_in_the_last_check():
     lane, prov, store, _ = make(replace(ol.FLOW, budget_usd=20000.0), now=now)
     lane.step(force=True)
     assert json.loads(store.get_state(f"optlane_last_result:{lane.p.lane}", ""))["note"] == "no scan yet"
+
+
+# ------------------------------------------------------------ a trade carried past its expiry (board B-20261204-1)
+def expire_it(t, prov, close):
+    """Move past the contract's expiry date with no quote for it, as after a real expiry; the daily bars hold ``close``
+    on the expiry day (None: that close is not known yet)."""
+    expiry = date.fromisoformat(t["open_payload"]["expiry"])
+    prov.quotes_for = lambda contracts: []
+    prov.daily = {} if close is None else {t["symbol"]: [Bar(expiry - timedelta(days=1), close - 1, 1e6), Bar(expiry, close, 1e6)]}
+    return expiry, datetime.combine(expiry + timedelta(days=3), datetime.min.time(), NY).replace(hour=10)
+
+
+def test_a_short_term_trade_held_past_expiry_settles_at_intrinsic_on_the_expiry_day_close():
+    lane, prov, store, box, t, now = open_one()
+    o = t["open_payload"]
+    close = o["strike"] + (2.5 if o["right"] == "C" else -2.5)     # in the money by $2.50 at the expiry-day close
+    expiry, box[0] = expire_it(t, prov, close)
+    out = lane.step(force=True)
+    done = store.lane_trades(lane.p.lane, True, 5)[0]
+    assert done["closed_at"] and done["close_reason"] == "expired_unmarked", out
+    assert done["exit_price"] == pytest.approx(2.5)
+    assert done["close_payload"]["settled_on_close_of"] == expiry.isoformat() and done["close_payload"]["underlying"] == close
+
+
+def test_an_expired_short_term_trade_waits_for_the_expiry_day_close_instead_of_making_up_a_price():
+    lane, prov, store, box, t, now = open_one()
+    _, box[0] = expire_it(t, prov, None)
+    out = lane.step(force=True)
+    assert store.lane_trades(lane.p.lane, True, 5)[0]["closed_at"] is None
+    assert any("expired on" in e and "stays open" in e for e in out["errors"]), out["errors"]
+
+
+def test_a_trade_before_its_expiry_date_is_not_settled_early():
+    lane, prov, store, box, t, now = open_one()
+    expiry = date.fromisoformat(t["open_payload"]["expiry"])
+    prov.daily = {t["symbol"]: [Bar(expiry, t["open_payload"]["strike"] + 50, 1e6)]}
+    box[0] = datetime.combine(expiry, datetime.min.time(), NY).replace(hour=10)   # expiry day itself: still tradable
+    lane.step(force=True)
+    done = store.lane_trades(lane.p.lane, True, 5)[0]
+    assert done["close_reason"] != "expired_unmarked"

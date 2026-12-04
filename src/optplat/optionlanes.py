@@ -43,6 +43,7 @@ FEE_PER_CONTRACT = 0.65          # old flat commission; only read for trades sto
 RUN_EVERY = {"short": timedelta(seconds=120), "swing": timedelta(minutes=60), "flow": timedelta(minutes=30)}
 MAX_ENTRIES_PER_STEP = 3
 SHORT_ENTRY_TRIES = 3          # checks a short-term signal bar's failed entry is tried on before it is dropped
+EXPIRY_BARS_MONTHS = 3         # daily bars read to find the expiry-day close of a short-term or lab trade held past expiry
 MAX_CHAIN_READS_PER_STEP = 8
 MAX_STRIKE_MISS_PCT = 5.0        # the chosen strike may sit this far (of spot) from the target before the lane gives up
 SCAN_MAX_AGE = timedelta(hours=20)
@@ -520,6 +521,34 @@ class OptionLane:
             return "target"
         return None
 
+    def _settle_expired(self, t: dict[str, Any], now: datetime, out: dict[str, Any], held: list[dict[str, Any]]) -> bool:
+        """Close a trade whose contract expired on an earlier New York day; True when the trade was expired.
+
+        Found 2026-12-04 (board B-20261204-1): a short-term or lab trade carried past its expiry (IBKR could not verify a
+        bid at the close for days, as on 2026-12-03) had no way out: an expired contract has no quote, so ``carried_over``
+        waited for one for ever, its cost stayed counted as open and its result was never recorded. It now settles as the
+        option did: intrinsic value at the underlying's close on the expiry day. Until that close is known, it stays open
+        and says so (no price is made up)."""
+        o = t["open_payload"]
+        expiry = date.fromisoformat(o["expiry"])
+        if expiry >= now.astimezone(NY).date():
+            return False
+        spot: Optional[float] = None
+        try:
+            bars = self.feed.daily([t["symbol"]], EXPIRY_BARS_MONTHS).get(t["symbol"], [])
+            spot = next((float(b.close) for b in bars if b.day == expiry and b.close > 0), None)
+        except Exception as exc:  # noqa: BLE001 - no close means it waits, and it is shown
+            out["errors"].append(f"{t['symbol']}: daily bars unavailable: {describe_exc(exc)[:120]}")
+        if spot is None:
+            out["errors"].append(f"{t['symbol']}: the contract expired on {expiry.isoformat()} and that day's close is not "
+                                 "available yet; it stays open until it is")
+            return True
+        info = {"underlying": round(spot, 4), "bid": None, "ask": None, "spread_pct": None,
+                "settled_on_close_of": expiry.isoformat()}
+        if self._close(t, round(intrinsic(o["right"], o["strike"], spot), 4), "expired_unmarked", now, out, info):
+            held[:] = [h for h in held if h["id"] != t["id"]]
+        return True
+
     # -- one pass
     def step(self, force: bool = False) -> dict[str, Any]:
         with self._lock:
@@ -599,6 +628,8 @@ class OptionLane:
     def _short_exit(self, t: dict[str, Any], mark: Optional[tuple[float, float]], r: Optional[dict[str, Any]], now: datetime,
                     out: dict[str, Any], held: list[dict[str, Any]]) -> None:
         o = t["open_payload"]
+        if self._settle_expired(t, now, out, held):
+            return
         reason: Optional[str] = None
         if datetime.fromisoformat(t["opened_at"]).astimezone(NY).date() != now.astimezone(NY).date():
             reason = "carried_over"
