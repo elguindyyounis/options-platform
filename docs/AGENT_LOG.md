@@ -1839,7 +1839,7 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   removes entries, so it cannot add risk (hard rule 2). Tests: freeze on/off at the boundary, config cannot unfreeze,
   frozen main account opens nothing, paused lanes no longer count as "switched on" for the quiet-day alarm (a real bug:
   the owner-paused swing lanes would have alerted after 3 quiet sessions).
-* `docs/V2_PLAN.md`, CLAUDE.md direction, `docs/AGENTS.md` roster (one Nightly agent on the Mac replaces the blind
-  cloud Morning Brief, Builder and Lane Review). Tag `v1` on d1a4608; branch `v2`.
+* `docs/V2_PLAN.md`, CLAUDE.md direction, `docs/AGENTS.md` roster (a Nightly agent on the Mac is proposed to replace the blind
+  cloud Morning Brief, Builder and Lane Review; creating it needs the owner's approval). Tag `v1` on d1a4608; branch `v2`.
 * Merged by the agent in the owner conversation (CLAUDE.md rule 6). Not verified on the Mac: the freeze takes effect
   Saturday; the Nightly run checks it.

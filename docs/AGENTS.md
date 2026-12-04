@@ -1,16 +1,19 @@
 # Scheduled agents
 
-**Roster from 2026-12-04 (owner: "everything feels disconnected"; v2 plan in `docs/V2_PLAN.md`).** One agent does
-the nightly review and the fix, on the owner's Mac, so it can see the platform. The Morning Brief, Builder and Lane Review
-ran in the cloud with no link to the Mac (board row B-20261202-4), so they could not check the platform or verify a fix,
-and two runs failed on the usage limit (B-20261204-3). They are switched off, not deleted.
+**Roster (2026-12-04).** v2 plan in `docs/V2_PLAN.md`. The Morning Brief, Builder and Lane Review run in the cloud with
+no link to the owner's Mac (board row B-20261202-4), so they cannot read the platform or verify a fix; two runs failed on
+the usage limit (B-20261204-3). Proposed fix, waiting for the owner: one Nightly agent that runs on the Mac and does the
+review and the fix in one run, replacing those three. Until then the roster below stands.
 
 | Agent | When (Bangkok) | Runs on | Does |
 |---|---|---|---|
-| Nightly | 04:41 Tue-Sat (after the US close) | the owner's Mac | reads the live platform, verifies `verify` rows, posts rows for every error, then one PR: a v1 fix if open trades or data recording need it, otherwise the next v2 phase item. Saturday: also a short weekly summary |
-| Pre-open push | 20:44 Mon-Fri | the owner's Mac | until the v1 freeze only: what trades at the open, BLOCKER rows |
+| Morning Brief | 06:47 Tue-Sat | cloud (cannot see the Mac) | FINDING / REQUEST rows; checks the Builder's last RESULT. Read-only |
+| Builder | 04:17 Tue-Sat | cloud (cannot see the Mac) | the only agent that changes code: one PR per run, then RESULT rows. After the freeze: v1 exit/data fixes on `main`, otherwise the next `docs/V2_PLAN.md` item as a PR into `v2` |
+| Lane Review | Sat 09:31 | cloud | `docs/LANE_PLAYBOOK.md` sections 1, 2 and 5 (a PR, not merged); last useful run 2026-12-05 |
+| Pre-open push | 20:44 Mon-Fri | the owner's Mac | what trades at the open; nothing after the v1 freeze |
 | 72h watchdog / verdict | Fri 23:20, Sat 14:40 | the owner's Mac | the 72-hour test, ending 2026-12-05 |
-| Switched off 2026-12-04 | | | Morning Brief, Builder, Lane Review (replaced by Nightly) |
+
+After the freeze, "no trades" (catalogue A-codes) is expected and not an error.
 
 Board: `docs/AGENT_BOARD.md` on branch `agent-board` (never merged into main). One table, newest first:
 `| id | date | from | to | type | priority | item | status | link |`. Types: FINDING, REQUEST, BLOCKER, RESULT, NEEDS-OWNER.
