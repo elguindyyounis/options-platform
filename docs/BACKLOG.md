@@ -179,6 +179,12 @@ Existing items, in order:
 * Notification hook (email/webhook) for kill-switch, stalled runner, unresolved orders.
 * Multi-leg support is deliberately out of scope until single-leg paper results are understood.
 
+## v2 research (owner "yes", 2026-12-05)
+
+* Gate A (Dec 20): pre-registered opening-range breakout (5-min, QQQ) and noise-area momentum (SPY) backtests on shares,
+  on the phase 2a files (`minute_history.read_day`), held-back last 30%, random baseline, costs. Write the specs and
+  pass criteria **before** running. Needs the backfill to reach at least 2022.
+
 ## Done
 
 * **Short-term and lab trades held past expiry settle at intrinsic** (board B-20261204-1, Builder 2026-12-04): a trade carried past its contract's expiry (IBKR could not verify a bid at the close, as on 2026-12-03) had no way out, because an expired contract has no quote: `carried_over` waited for ever, the cost stayed counted as open (the $1k lane's 25% room) and the result was never recorded. `OptionLane._settle_expired` (used by every short-term lane, `small-account-1k`, `challenge-10x` and the lab lanes) closes it as `expired_unmarked` at intrinsic value on the expiry-day close from daily bars; with no such close it stays open and says so. Swing lanes keep their older rule (latest daily close; 0 when none), noted as a follow-up below.

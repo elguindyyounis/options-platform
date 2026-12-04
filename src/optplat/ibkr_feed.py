@@ -462,6 +462,25 @@ class OwnIBKRFeed:
             self._daily_put(symbol, found)
         return found
 
+    def minute_bars(self, symbol: str, day: date) -> list[dict]:
+        """One regular session of 1-minute TRADES bars for ``day`` (research history, v2 phase 2a). Uses this feed's
+        pacing and breaker like every history request; never cached (the backfill stores the answer on disk)."""
+        ib = self._session()
+        stock = self._stock(symbol)
+        self._paced()
+        end = f"{day:%Y%m%d} 16:00:00 US/Eastern"
+        bars = self._run(ib.reqHistoricalDataAsync, stock, end, "1 D", "1 min", "TRADES", True, formatDate=2,
+                         _timeout=FEED_CALL_TIMEOUT_S) or []
+        out = []
+        for b in bars:
+            d = b.date
+            ts = (d if isinstance(d, datetime) else datetime.fromisoformat(str(d))).astimezone(timezone.utc)
+            if ts.astimezone(NY).date() != day:
+                continue
+            out.append({"ts": ts.isoformat(), "open": b.open, "high": b.high, "low": b.low, "close": b.close,
+                        "volume": b.volume})
+        return out
+
     def _expiries(self, symbol: str) -> tuple[list[str], list[float]]:
         def make() -> list[str]:
             ib = self._session()

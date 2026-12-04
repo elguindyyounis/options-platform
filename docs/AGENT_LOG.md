@@ -1869,3 +1869,21 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   `setup_*` exit reasons. Display only: no entry, exit, size, risk or auth change.
 * Verified: `python -m pytest -q` 1275 passed; the new test fails on the old code. Not verified on the Mac (it updates from
   `stable`); the watchdog's own patch was used as a reference and re-checked, not applied blindly.
+
+## 2026-12-05 (owner in conversation): v2 phase 2a, SPY/QQQ 1-minute history from IBKR
+* Owner said "yes" to the research-first plan (ASSESSMENT-2026-12-05): Gate A on Dec 20 needs SPY/QQQ 1-minute history
+  back to 2019 to backtest the opening-range breakout and noise-area momentum on shares.
+* `ibkr_feed.minute_bars` asks the platform's own read-only feed (client 72) for one regular session of 1-minute TRADES
+  bars, through its existing pacing and breaker. `minute_history.MinuteBackfill` runs only while the market is closed,
+  25 requests per engine loop in a background thread, newest day first, and resumes (stored days and days with no
+  session are never asked again). One gzip CSV per symbol per day under `<db dir>/history/ibkr_1min/`, plus
+  `quality.json` (short days, missing minutes). `GET /api/minute-history` shows progress and gaps.
+* Why `main` and not the `v2` branch: the only running IBKR connection is the v1 process on the Mac; this is data
+  recording, which the v1 freeze allows. v2 reads the files. CSV instead of Parquet: no new dependency; phase 3 can
+  convert. No order, risk, exit or auth change; research data never feeds an order.
+* Verified: `python -m pytest -q` 1283 passed (8 new tests with a test-fixture feed). Not verified: real IBKR answers
+  for old dates (how far back 1-minute bars go on this account), until it runs on the Mac tonight.
+* Also fixed in the same PR: CI failed 86 API tests on a fresh install. fastapi 0.165.1 (released this week) calls
+  opentelemetry-api's `get_logger` in a way 1.46.0 rejects, so every HTTP request raised TypeError. A fresh install on
+  the Mac would have broken the Desk the same way. `pyproject.toml` now caps `opentelemetry-api<1.46` (already a fastapi
+  dependency; no new package). Verified in a clean venv: 86 failures before the cap, 1283 passed after.

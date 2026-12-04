@@ -406,6 +406,12 @@ def create_app(
             except Exception as exc:  # noqa: BLE001 - say why, never invent results
                 raise HTTPException(status_code=502, detail=f"The lab could not run: {type(exc).__name__}: {str(exc)[:120]}") from exc
 
+        @app.get("/api/minute-history", dependencies=[Depends(auth)])
+        def minute_history_report() -> dict[str, Any]:
+            """SPY/QQQ 1-minute IBKR history backfill: progress and gaps (v2 phase 2a)."""
+            job = getattr(engine, "minute_backfill", None)
+            return job.report() if job is not None else {"running": False, "why": "no IBKR feed (demo data or not started)"}
+
         @app.get("/api/lab-lanes", dependencies=[Depends(auth)])
         def lab_lanes_report() -> dict[str, Any]:
             return engine.option_lanes.lab.report(engine.clock())
