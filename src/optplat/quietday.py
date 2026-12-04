@@ -92,7 +92,8 @@ def _traders(cfg: Any) -> list[tuple[str, str, str, bool]]:
     out += [(CHALLENGE.lane, CHALLENGE.label, "short", lanes_on), (small_account.LANE, "$1,000 account", "short", lanes_on)]
     out += [(shortterm.LANE, "Short-term shares", "short", bool(getattr(cfg, "shortterm_enabled", False))),
             (swing.LANE, "Swing shares", "swing", bool(getattr(cfg, "swing_enabled", False)))]
-    return out
+    from .lane_control import paused
+    return [(tid, label, kind, on and not paused(tid)) for tid, label, kind, on in out]  # a paused lane is not quiet
 
 
 def _main_entry_days(store: Any) -> list[Optional[date]]:
