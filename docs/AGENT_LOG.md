@@ -1807,3 +1807,10 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
 * Verified: `python -m pytest -q` 1262 passed; both new tests fail on the old code. Synthetic timing: evaluate is linear in
   sessions (4 names: 60 sessions 4.0 s, 120 sessions 8.5 s), so 20 names x 400 days is roughly minutes, not hours.
   Not verified on the Mac: the nightly run's real duration once history passes 64 sessions.
+
+## 2026-12-04 — data alarm names the open-Gateway-dialog cause (72-hour test)
+* Thu 2026-12-03 was lost: a Configuration window left open inside IB Gateway stopped it answering the API all session
+  while the Gateway still showed "connected" (feed breaker tripped 256 times; no trade anywhere; exits waited for a bid).
+  Closed by hand on Fri 11:20 Bangkok; data back within a minute.
+* `feed_alarm.problem` now ends every data alarm with how to clear that (click Cancel on the dialog). Test added; fails
+  on the old text. Not verified live (needs a market-hours outage). Merged by the agent working with the owner (rule 6).

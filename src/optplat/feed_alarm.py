@@ -24,6 +24,11 @@ from typing import Any, Callable, Optional
 from urllib.request import ProxyHandler, Request, build_opener
 
 STALE_QUOTE_S = 600
+# 2026-12-03/04 (72-hour test): a Configuration window left open inside IB Gateway stopped it answering the API for a
+# whole session while the Gateway still showed "connected". Every data alarm now says how to clear that, since it is
+# the one cause the owner can fix in seconds and nothing on the platform can see it.
+DIALOG_HINT = (" If IB Gateway shows a Configuration or other dialog window, click Cancel on it: while one is open the"
+               " Gateway stops answering.")
 # Login fights (owner, 2026-12-01: "it keeps on restarting over and over"): IBKR allows one session per username, so
 # when TWS, IBKR Desktop or the phone signs in with the paper username, the Gateway (IBC, ExistingSessionDetectedAction
 # =primary) and that app keep kicking each other off. IBC writes these dialogs to the Gateway's log.
@@ -88,7 +93,7 @@ def problem(status: Optional[dict[str, Any]], feed: Optional[dict[str, Any]], no
                 "phone app; the Gateway signs itself back in.")
     conn = (feed or {}).get("connection") or {}
     if not conn.get("connected"):
-        return f"IBKR data is not connected ({conn.get('state') or 'unknown'}). Check IB Gateway."
+        return f"IBKR data is not connected ({conn.get('state') or 'unknown'}). Check IB Gateway." + DIALOG_HINT
     last = conn.get("last_quote_at")
     try:
         age = (now - datetime.fromisoformat(last)).total_seconds() if last else None
@@ -96,7 +101,7 @@ def problem(status: Optional[dict[str, Any]], feed: Optional[dict[str, Any]], no
         age = None
     if age is None or age > STALE_QUOTE_S:
         mins = "no" if age is None else f"{int(age // 60)} minutes without a"
-        return f"IBKR is connected but there has been {mins} live quote during market hours."
+        return f"IBKR is connected but there has been {mins} live quote during market hours." + DIALOG_HINT
     return None
 
 
