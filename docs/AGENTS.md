@@ -1,19 +1,17 @@
 # Scheduled agents
 
-**Roster (2026-12-04).** v2 plan in `docs/V2_PLAN.md`. The Morning Brief, Builder and Lane Review run in the cloud with
-no link to the owner's Mac (board row B-20261202-4), so they cannot read the platform or verify a fix; two runs failed on
-the usage limit (B-20261204-3). Proposed fix, waiting for the owner: one Nightly agent that runs on the Mac and does the
-review and the fix in one run, replacing those three. Until then the roster below stands.
+**Roster (owner 2026-12-04: "I'm scared we're creating too many agents that are disconnected").** One recurring agent.
+The Morning Brief, Lane Review and Pre-open push are switched off (kept, not deleted); the Builder became the Nightly agent
+and does the review, the verification and the fix in one run. v2 plan in `docs/V2_PLAN.md`.
 
-| Agent | When (Bangkok) | Runs on | Does |
-|---|---|---|---|
-| Morning Brief | 06:47 Tue-Sat | cloud (cannot see the Mac) | FINDING / REQUEST rows; checks the Builder's last RESULT. Read-only |
-| Builder | 04:17 Tue-Sat | cloud (cannot see the Mac) | the only agent that changes code: one PR per run, then RESULT rows. After the freeze: v1 exit/data fixes on `main`, otherwise the next `docs/V2_PLAN.md` item as a PR into `v2` |
-| Lane Review | Sat 09:31 | cloud | `docs/LANE_PLAYBOOK.md` sections 1, 2 and 5 (a PR, not merged); last useful run 2026-12-05 |
-| Pre-open push | 20:44 Mon-Fri | the owner's Mac | what trades at the open; nothing after the v1 freeze |
-| 72h watchdog / verdict | Fri 23:20, Sat 14:40 | the owner's Mac | the 72-hour test, ending 2026-12-05 |
+| Agent | When (Bangkok) | Does |
+|---|---|---|
+| **Nightly** (the only recurring agent) | 04:17 Tue-Sat | reads the board, the repo and (when it can reach the Mac) the live platform; verifies `verify` rows; posts a row for every error; one PR: a v1 fix if open trades or data recording need it, otherwise the next `docs/V2_PLAN.md` item into `v2`; updates the START-HERE project doc |
+| 72h watchdog / verdict | Fri 23:20, Sat 14:40 | one-off runs for the 72-hour test; they end 2026-12-05 |
 
-After the freeze, "no trades" (catalogue A-codes) is expected and not an error.
+The Nightly agent runs in the cloud and sees the Mac only when the owner turns on "Require this computer" for it in the
+Claude desktop app (board row B-20261202-4). Agents never create or re-enable other agents. After the v1 freeze, "no
+trades" (catalogue A-codes) is expected and not an error.
 
 Board: `docs/AGENT_BOARD.md` on branch `agent-board` (never merged into main). One table, newest first:
 `| id | date | from | to | type | priority | item | status | link |`. Types: FINDING, REQUEST, BLOCKER, RESULT, NEEDS-OWNER.
