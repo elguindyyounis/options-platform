@@ -1851,7 +1851,7 @@
     if (d.fictional) notes.appendChild(el("li", "This data is fictional demo data.", "warn"));
     if (d.errors && d.errors.length) notes.appendChild(el("li", "Problems: " + d.errors.join("; ")));
   }
-  async function loadMarket() { const [scan, rot] = await Promise.all([api("/api/scan"), api("/api/rotation")]); S.scan = scan; S.rotation = rot; renderMarket(); renderRotation(rot); }
+  async function loadMarket() { const [scan, rot] = await Promise.all([api("/api/scan"), api("/api/rotation").catch(() => null)]); S.scan = scan; S.rotation = rot; renderMarket(); renderRotation(rot); }
 
   // Where trading is concentrating between sectors, from the daily scans the platform has stored.
   const TREND = { GAINING: "▲ Gaining share", LOSING: "▼ Losing share", STEADY: "◆ Steady" };
@@ -1859,6 +1859,7 @@
     const host = $("scan-rotation");
     const notes = $("scan-rotation-notes");
     notes.replaceChildren();
+    if (!r) { empty(host, "Sector rotation is not part of v2", "This v1 report was archived (docs/V2_PLAN.md, phase 1)."); return; }
     (r.summary || []).forEach((x) => notes.appendChild(el("li", x)));
     notes.appendChild(el("li", r.caveat, "muted"));
     if (!r.sectors.length) { empty(host, "No sector history yet", "Run a scan. Rotation needs scans from at least two different trading days."); return; }
@@ -2279,11 +2280,12 @@
     $("lab-hyps").textContent = h.total ? h.total + " registered: " + by.join(", ") + (h.tampered ? ". " + h.tampered + " record(s) fail the tamper check." : ".") : "No hypothesis is registered. That is expected until the gate holds and you confirm it.";
   }
   async function loadResearch() {
-    const [hyp, learn, lab, shadow] = await Promise.all([api("/api/research/hypotheses"), api("/api/learning"), api("/api/lab"), api("/api/shadow").catch(() => null)]);
+    const [hyp, learn, lab, shadow] = await Promise.all([api("/api/research/hypotheses"), api("/api/learning").catch(() => null), api("/api/lab"), api("/api/shadow").catch(() => null)]);
     renderHypotheses(hyp); renderLearning(learn); renderLab(lab); renderLabGate(shadow, hyp);
   }
   const VERDICT = { IMPROVING: ["▲ Improving", "gain"], WORSENING: ["▼ Getting worse", "loss"], NO_CLEAR_CHANGE: ["◆ No clear change", ""], TOO_EARLY: ["◇ Too early to say", ""] };
   function renderLearning(l) {
+    if (!l) { $("rs-lede").textContent = "The v1 learning report was archived (docs/V2_PLAN.md, phase 1)."; return; }
     const imp = l.improvement, c = l.counts;
     $("rs-lede").textContent = (l.fictional ? "Fictional demo data: none of this is evidence. " : "") + "Everything the platform has recorded about its own mistakes and results, and whether the later trades are better than the earlier ones. Each claim carries its sample size.";
     const f = $("rs-figures");
