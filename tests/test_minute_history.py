@@ -109,3 +109,9 @@ def test_the_feed_asks_ibkr_for_one_regular_session_of_1_minute_bars():
     f._stock = lambda s: "STK:" + s
     rows = f.minute_bars("SPY", day)
     assert len(rows) == 390 and sent["args"][1:6] == ("20261204 16:00:00 US/Eastern", "1 D", "1 min", "TRADES", True)
+
+
+def test_set_d_starts_in_2016_and_is_stored_outside_the_repo(tmp_path):
+    assert mh.START == date(2016, 1, 4)
+    assert mh.default_root({"HOME": str(tmp_path)}) == tmp_path / "OptionsData" / "ibkr" / "underlying_1min"
+    assert mh.default_root({"HOME": "/x", "OPTPLAT_HISTORY_DIR": "/data/h"}) == mh.Path("/data/h")
