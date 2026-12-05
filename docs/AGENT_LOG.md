@@ -1934,3 +1934,16 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   shellcheck clean. Not verified: anything against a real ThetaData Terminal (endpoint names, row fields, timestamp
   format, `Next-Page`, the config file name, the lib jar name); the setup script on a Mac. The setup run's check-day
   is the first real test. The v1 trading path never imports the package (tested).
+
+## 2026-12-05 01:40 UTC (scheduled re-check, owner chat session): backfill on its own thread
+* Mac on build afe5a4d (#183 fixes included): SPY 340 and QQQ 324 days stored (oldest Aug/Sep 2025), 0 failed days,
+  0 waiting retries, trading calendars for 2025-2026 fetched, holidays 12/11, keep_awake active.
+* Found: after the update the first engine cycle took 18 minutes (01:14-01:32 UTC; overnight IBKR snapshots time out
+  and fall back to Yahoo), and the backfill, stepped after each cycle, stood still that whole time. Same failure the
+  option lanes had on 2026-12-01 (B-20261201-3).
+* Fix: `Runner` gets a third thread (`optplat-data`) that calls `maybe_minute_history` every 5 minutes (same pace as
+  before, ~25 requests per 5 minutes) whatever the engine cycle is doing; the main loop no longer calls it.
+  `/api/engine/status` shows `data_thread`. Test: the backfill steps while a cycle is blocked.
+* Not fixed (v1, not exit-related while the market is closed): the slow first cycle itself. It matters on a weekday
+  restart; noted for Nightly.
+* Verified: `python -m pytest -q` 1321 passed.

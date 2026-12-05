@@ -642,6 +642,28 @@ def test_option_lanes_keep_running_while_an_engine_cycle_is_slow(monkeypatch):
     assert not runner.running() and runner.status()["lanes_thread"] is False
 
 
+def test_the_minute_backfill_keeps_running_while_an_engine_cycle_is_slow(monkeypatch):
+    """2026-12-05: the first cycle after an update took 18 minutes and the backfill, stepped after each cycle, stood
+    still. It now runs on its own thread."""
+    import threading
+    engine, *_ = build()
+    release, steps = threading.Event(), []
+    monkeypatch.setattr(engine, "run_cycle", lambda: release.wait(5) or {})
+    monkeypatch.setattr(engine, "maybe_minute_history", lambda: steps.append(time.time()))
+    monkeypatch.setattr(Runner, "DATA_EVERY_S", 0.05)
+    runner = Runner(engine)
+    runner.start()
+    try:
+        deadline = time.time() + 3
+        while len(steps) < 3 and time.time() < deadline:
+            time.sleep(0.02)
+        assert len(steps) >= 3 and runner.last_success_at is None and runner.status()["data_thread"] is True
+    finally:
+        release.set()
+        runner.stop()
+    assert runner.status()["data_thread"] is False
+
+
 def test_status_says_when_a_cycle_is_running():
     engine, manager, broker, provider, clock = build()
     seen = []

@@ -1166,12 +1166,17 @@ class Runner:
     # 15:45 and the close and their trades were carried overnight. Each lane still throttles itself (RUN_EVERY) and
     # holds its own lock, so stepping them every minute only lets them run on the cadence they were designed for.
     LANES_EVERY_S = 60
+    # The SPY/QQQ minute backfill (minute_history.py) gets its own thread for the same reason: on 2026-12-05 the
+    # first cycle after an update took 18 minutes (01:14-01:32 UTC) and no backfill step ran meanwhile. Every 5
+    # minutes keeps its pace at ~25 IBKR history requests per 5 minutes, under the feed's own 55 per 10 minutes.
+    DATA_EVERY_S = 300
 
     def __init__(self, engine: TradingEngine) -> None:
         self.engine = engine
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._lanes_thread: Optional[threading.Thread] = None
+        self._data_thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
         self.last_error: Optional[str] = None
         self.started_at: Optional[datetime] = None
@@ -1194,11 +1199,13 @@ class Runner:
             self._thread.start()
             self._lanes_thread = threading.Thread(target=self._lanes_loop, name="optplat-lanes", daemon=True)
             self._lanes_thread.start()
+            self._data_thread = threading.Thread(target=self._data_loop, name="optplat-data", daemon=True)
+            self._data_thread.start()
 
     def stop(self) -> None:
         with self._lock:
             self._stop.set()
-            threads = [self._thread, self._lanes_thread]
+            threads = [self._thread, self._lanes_thread, self._data_thread]
         for thread in threads:
             if thread is not None:
                 thread.join(timeout=5)
@@ -1224,6 +1231,7 @@ class Runner:
             "last_failure_at": self.last_failure_at.isoformat() if self.last_failure_at else None,
             "consecutive_failures": self.consecutive_failures,
             "lanes_thread": bool(self._lanes_thread is not None and self._lanes_thread.is_alive()),
+            "data_thread": bool(self._data_thread is not None and self._data_thread.is_alive()),
             "keep_awake": self.keep_awake.status() if self.keep_awake else None,
         }
 
@@ -1246,7 +1254,6 @@ class Runner:
                 self.engine.maybe_shortterm()
                 self.engine.maybe_kronos()
                 self.engine.maybe_intraday_lab()
-                self.engine.maybe_minute_history()
                 self.engine.maybe_swing()
                 self.engine.maybe_next_session_plan()
             except Exception as exc:  # noqa: BLE001 - keep the loop alive; the error is surfaced in status
@@ -1254,6 +1261,11 @@ class Runner:
                 self.last_failure_at = self.engine.clock()
                 self.last_error = f"{type(exc).__name__}: {str(exc)[:120]}"
             self._stop.wait(self.engine.config().interval_s)
+
+    def _data_loop(self) -> None:
+        while not self._stop.is_set():
+            self.engine.maybe_minute_history()   # never raises; starts a background step only when none is running
+            self._stop.wait(self.DATA_EVERY_S)
 
     def _lanes_loop(self) -> None:
         while not self._stop.is_set():
