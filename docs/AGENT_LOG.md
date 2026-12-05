@@ -1906,3 +1906,25 @@ Append-only. One entry per agent run: date, what changed, what was verified, wha
   3. keepawake held the Mac awake only around market hours, so the night/weekend backfill could stall on idle sleep.
      It now also holds (same 3-minute self-expiring holds) while the backfill has days left, and lets go when done.
 * Verified: `python -m pytest -q` 1295 passed (11 new tests). Not verified: how IBKR answers for 2016-2019 minute bars.
+
+## 2026-12-05 (Nightly, cloud, ~00:00 UTC run): ThetaData sets A-C downloader (DATA-PLAN-2026-12-05 build spec)
+* No Mac access (no built-in browser in the cloud run): live checks not done. The 21:18 UTC firing of this task stopped
+  at a usage limit; this is its retry.
+* Own mistake, fixed: I first opened #184 (v2 phase 1 slice 3, the committee) before reading START-HERE, where the owner
+  paused slices 3-5 until Gate A and assigned this run the ThetaData PR into `main`. Closed #184 unmerged; its branch
+  stays for after Gate A.
+* Added `src/optplat/optionsdata/` (stdlib only, CSV.gz like set D, no new dependency): sets A (1-minute quotes) and B
+  (1-minute first-order greeks), SPY/QQQ, 0-14 DTE, strikes within 5% of set D's open; set C (EOD chain, open
+  interest). Trading days, opens and early closes come from set D, newest first, after 18:00 New York. Temp file +
+  fsync + rename, SQLite manifest with sha256 (re-hashed when size/mtime move), mkdir lock, 14-minute batches, 4 at a
+  time, 50 GB disk guard, self-expiring caffeinate while days are left, `_status.json` with aggregates only. 471 and
+  disk alert the owner (NEEDS YOU, at most every 6 h); 429/474/571/572 back off; 570 splits by expiration; 472 and other
+  errors retry after 6 h and fail after 3. `deploy/setup_optionsdata_mac.sh` (Java 21 check or Temurin with SHA-256,
+  jar, hidden key entry, config bound to 127.0.0.1, lib jar pin, two LaunchAgents, check-day test before the job is
+  switched on). The watchdog reloads either agent if installed but not loaded. `.gitignore` keeps data files out.
+* Verified: `python -m pytest -q` 1317 passed (22 new, fake Terminal on localhost: filtering, quality, DST and early
+  close, newest-first, 570 split, 471, 472 retry/fail, transient retry, cut-off answers, resume after kill, checksum
+  refetch, lock, disk guard, Terminal down, set D wait, check-day, watchdog reload, no tracked data files);
+  shellcheck clean. Not verified: anything against a real ThetaData Terminal (endpoint names, row fields, timestamp
+  format, `Next-Page`, the config file name, the lib jar name); the setup script on a Mac. The setup run's check-day
+  is the first real test. The v1 trading path never imports the package (tested).

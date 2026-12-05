@@ -39,4 +39,5 @@ Order of work: 1, 2a, 3, 4 (shares), then 5. Phase 2b, the server and live are o
 |---|---|
 | Start v2 and pause v1 lanes | Yes |
 | Pay for options history | Later |
+| Pay for options history (2026-12-05, owner chat: "do what you think is best") | Yes: ThetaData Options Standard, bought by the owner; download code on `main` (project docs START-HERE, DATA-PLAN-2026-12-05) |
 | Move to a US server | Later |

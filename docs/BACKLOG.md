@@ -184,6 +184,10 @@ Existing items, in order:
 * Gate A (Dec 20): pre-registered opening-range breakout (5-min, QQQ) and noise-area momentum (SPY) backtests on shares,
   on the phase 2a files (`minute_history.read_day`), held-back last 30%, random baseline, costs. Write the specs and
   pass criteria **before** running. Needs the backfill to reach at least 2022.
+* DONE 2026-12-05 (Nightly): ThetaData sets A-C downloader (`optplat.optionsdata`, `deploy/setup_optionsdata_mac.sh`,
+  watchdog reload). Waits for the owner's purchase and the setup run (PASS). Open: record the Terminal version in the
+  manifest, contract count vs the listed chain, cross-check trading days against ThetaData's calendar, add
+  `thetaterminal.log` / `optionsdata.log` to the log mirror allowlist.
 
 ## Done
 
