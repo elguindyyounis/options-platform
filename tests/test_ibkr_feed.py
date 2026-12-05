@@ -559,3 +559,58 @@ def test_an_option_without_its_volume_yet_falls_back_to_the_snapshot_so_the_volu
     finally:
         ibkr_feed.STREAM_WAIT_S = old
     assert ib.snapshot_calls == 1 and all(r["volume"] == 50 for r in snap["rows"])
+
+
+# ---- futures data probe (owner 2026-12-05: "I have CME don't I?") -------------------------------------------------
+class FutApi(Api):
+    @staticmethod
+    def ContFuture(symbol, exchange, currency="USD"):
+        return SimpleNamespace(secType="CONTFUT", symbol=symbol, lastTradeDateOrContractMonth="20261218")
+
+    @staticmethod
+    def Future(symbol, month, exchange, currency="USD"):
+        return SimpleNamespace(secType="FUT", symbol=symbol, lastTradeDateOrContractMonth=month)
+
+
+class Event(list):
+    def __iadd__(self, fn):
+        self.append(fn)
+        return self
+
+    def __isub__(self, fn):
+        self.remove(fn)
+        return self
+
+
+class FutIB(FakeIB):
+    def __init__(self, subscribed):
+        super().__init__()
+        self.subscribed, self.errorEvent = subscribed, Event()
+
+    async def reqTickersAsync(self, *contracts):
+        if self.subscribed:
+            return [SimpleNamespace(bid=6850.25, ask=6850.5, marketDataType=1)]
+        for fn in list(self.errorEvent):
+            fn(7, 354, "Requested market data is not subscribed.")
+        return [SimpleNamespace(bid=float("nan"), ask=float("nan"), marketDataType=1)]
+
+
+def make_fut(ib):
+    return OwnIBKRFeed(ib=ib, api=FutApi, runner=run_inline, clock=lambda: NOW)
+
+
+def test_futures_probe_says_live_when_ibkr_quotes_the_front_month():
+    out = make_fut(FutIB(True))("futures-probe", {"symbol": "mes"})
+    assert out["result"] == "LIVE" and out["contract_month"] == "20261218" and out["bid"] == 6850.25
+
+
+def test_futures_probe_says_not_subscribed_on_error_354_and_cleans_up_its_listener():
+    ib = FutIB(False)
+    out = make_fut(ib)("futures-probe", {"symbol": "MNQ"})
+    assert out["result"] == "NOT_SUBSCRIBED" and out["errors"][0][0] == 354
+    assert list(ib.errorEvent) == []
+
+
+def test_futures_probe_only_asks_about_micro_index_futures():
+    with pytest.raises(ValueError):
+        make_fut(FutIB(True)).futures_probe("ES")
