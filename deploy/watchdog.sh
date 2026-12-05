@@ -32,6 +32,15 @@ if [ -x "$PY" ]; then OPTPLAT_DATA_DIR="$DATA" OPTPLAT_APP_DIR="$APP" "$PY" -m o
 if [ -e "$DATA/server-paused" ]; then exit 0; fi          # the owner stopped it on purpose
 if [ -d "$DATA/update.lock" ]; then exit 0; fi             # an update is restarting it right now
 
+# ThetaData (DATA-PLAN-2026-12-05): if setup installed the Terminal or the options download but launchd has not
+# loaded it, load it again. Never installs them (deploy/setup_optionsdata_mac.sh does).
+for EXTRA in com.optionsplatform.thetaterminal com.optionsplatform.optionsdata; do
+  if [ -f "$AGENTS/$EXTRA.plist" ] && ! "$LAUNCHCTL" print "$DOMAIN/$EXTRA" >/dev/null 2>&1; then
+    if "$LAUNCHCTL" bootstrap "$DOMAIN" "$AGENTS/$EXTRA.plist"; then echo "$(stamp) $EXTRA was not loaded; loaded it again"
+    else echo "$(stamp) $EXTRA was not loaded and loading it failed"; fi
+  fi
+done
+
 if ! "$LAUNCHCTL" print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
   if [ -f "$AGENTS/$LABEL.plist" ]; then
     if "$LAUNCHCTL" bootstrap "$DOMAIN" "$AGENTS/$LABEL.plist"; then echo "$(stamp) server was not loaded; loaded it again"

@@ -19,3 +19,9 @@ _to_delete/
 ibkr_cache/
 logs-mirror/
 history/
+# market data stays on the Mac under ~/OptionsData (ThetaData licence, DATA-PLAN-2026-12-05)
+OptionsData/
+thetadata/
+*.parquet
+*.csv.gz
+*.ndjson
